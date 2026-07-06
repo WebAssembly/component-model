@@ -525,7 +525,7 @@ Imported and exported resource types are either abstract or transparently equiva
 
 Host/guest resource types below are created only for abstract types, and stored in maps on the [instance record](#instance-records). The map is keyed by an *abstract type key*, which is an import/export declaration for an abstract type.
 
-A type import or export *declares a resource type* if following `(eq R)` reaches a `(sub resource)`. An *abstract type key* can be found for any such declaration by following `(eq R)` until you reach that `(sub resource)`.
+A type import or export *declares a resource type* if following `(eq R)` reaches a `(sub optional? resource)`. An *abstract type key* can be found for any such declaration by following `(eq R)` until reaching the `(sub optional? resource)`.
 
 Type declarations that do not declare a resource type, such as an exported `record`, exist only to satisfy [external visibility](Text.md#external-visibility-of-types) and have no JS representation. The JS-API skips them: a type import is not read from the imports object and a type export is left off the exports object.
 
@@ -551,7 +551,7 @@ A host resource value just holds a strong reference to the underlying value. `%S
 
 One host resource type is created per imported [abstract type](#abstract-and-transparent-types). Two abstract type imports satisfied by the same JS constructor become distinct component resource types, and a handle for one cannot be passed where the other is expected.
 
-A map from imported abstract type to host resource type is built by [`read the imports object`](#read-the-imports-object) and stored on the [instance record](#instance-records).
+A map from imported abstract type to host resource type is built by [`read the imports object`](#read-the-imports-object) and stored on the [instance record](#instance-records). An `optional` resource type import that is [not present] has no host resource type, and the map stores the singleton **not-present** value for it instead.
 
 #### Brand checks
 
@@ -629,7 +629,7 @@ To `create a guest resource class` given an instance record |instance|, a list o
 1. Perform `DefinePropertyOrThrow`(|prototype|, `%Symbol.toStringTag%`, PropertyDescriptor { [[Value]]: |name|, [[Writable]]: **false**, [[Enumerable]]: **false**, [[Configurable]]: **true** }).
 1. Perform `DefinePropertyOrThrow`(|prototype|, "constructor", PropertyDescriptor { [[Value]]: |constructor|, [[Writable]]: **true**, [[Enumerable]]: **false**, [[Configurable]]: **true** }).
 1. Perform `DefinePropertyOrThrow`(|constructor|, "prototype", PropertyDescriptor { [[Value]]: |prototype|, [[Writable]]: **false**, [[Enumerable]]: **false**, [[Configurable]]: **false** }).
-1. Let |members| be the function exports of |exportDecls| whose names match *Constructor* or *Member* with a `resource` capture naming |resourceType|.
+1. Let |members| be the function exports of |exportDecls| that are [present] and whose names match *Constructor* or *Member* with a `resource` capture naming |resourceType|.
 1. If some |c| of |members| matches *Constructor*:
     1. Assert: there is only one by validation rules.
     1. Set |constructor|.[[ConstructorFunc]] to |c|.Func.
@@ -661,7 +661,9 @@ The following names are `reserved class members`:
 
 Defining these on the constructor or prototype may unexpectedly change JS class semantics. They are exported through `create the exports object` in a generic way alongside all the other exports.
 
-*Member* exports with an `accessor` capture become the two halves of one accessor property, on `prototype` when `scope` is "method" and on the class itself when it is "static". Validation requires a `[set]` to be preceded in the same scope by the `[get]` it pairs with, so the getter is always defined first and the setter only fills in the accessor's [[Set]] field.
+*Member* exports with an `accessor` capture become the two halves of one accessor property, on `prototype` when `scope` is "method" and on the class itself when it is "static". Validation requires a `[set]` to be preceded in the same scope by the `[get]` it pairs with, so the getter is defined first and the setter only fills in the accessor's [[Set]] field.
+
+A member that is [not present] is not defined. If the `[get]` half of an accessor is not present but the `[set]` half is, the `[set]` half defines the property by itself. A constructor that is not present leaves [[ConstructorFunc]] **empty**, so `new` throws a `TypeError` as it does for a resource with no constructor.
 
 #### Guest resource objects
 
@@ -798,7 +800,10 @@ To `read a scope of imports` given a list of import declarations |importDecls|, 
             1. Continue.
         1. Let |abstractTypeKey| be the *abstract type key* of |importDecl|.
         1. If |hostResourceTypes|[|abstractTypeKey|] exists:
-            1. Append |hostResourceTypes|[|abstractTypeKey|].[[ComponentResourceType]] to |definitions|.
+            1. If |hostResourceTypes|[|abstractTypeKey|] is **not-present**:
+                1. Append the [not present] resource type to |definitions|.
+            1. Else:
+                1. Append |hostResourceTypes|[|abstractTypeKey|].[[ComponentResourceType]] to |definitions|.
             1. Continue.
     1. Let |name| be `JSName`(|importDecl|).
     1. Let |builtin| be ? `resolve a builtin specifier` given |name| and |enabledBuiltins|.
@@ -808,26 +813,31 @@ To `read a scope of imports` given a list of import declarations |importDecls|, 
         1. If |importDecl|.Sort is **func** and |importDecl|.Name matches *Constructor* or *Member*:
             1. Let |abstractTypeKey| be the *abstract type key* of the type import named by the `resource` capture.
             1. Assert: |hostResourceTypes|[|abstractTypeKey|] exists. (Validation requires that declaration to precede this one in the same scope)
-            1. Let |constructorFunction| be |hostResourceTypes|[|abstractTypeKey|].[[ConstructorObject]].
-            1. If |importDecl|.Name matches *Constructor*:
-                1. Let |importValue| be |constructorFunction|.
+            1. If |hostResourceTypes|[|abstractTypeKey|] is **not-present**:
+                1. Assert: |importDecl|'s type is `optional`.
+                1. Let |importValue| be **undefined**.
             1. Else:
-                1. If the `scope` capture is "static":
-                    1. Let |lookupTarget| be |constructorFunction|.
+                1. Let |constructorFunction| be |hostResourceTypes|[|abstractTypeKey|].[[ConstructorObject]].
+                1. If |importDecl|.Name matches *Constructor*:
+                    1. Let |importValue| be |constructorFunction|.
                 1. Else:
-                    1. Let |lookupTarget| be ? `Get`(|constructorFunction|, "prototype").
-                    1. If `Type`(|lookupTarget|) is not Object:
-                        1. Throw a `WebAssembly.LinkError`.
+                    1. If the `scope` capture is "static":
+                        1. Let |lookupTarget| be |constructorFunction|.
+                    1. Else:
+                        1. Let |lookupTarget| be ? `Get`(|constructorFunction|, "prototype").
+                        1. If `Type`(|lookupTarget|) is not Object:
+                            1. Throw a `WebAssembly.LinkError`.
 
-                1. If |importDecl|.Name has an `accessor` capture:
-                    1. Let |importValue| be ? `find an accessor` given |lookupTarget|, |name| and the `accessor` capture.
-                1. Else:
-                    1. Let |importValue| be ? `Get`(|lookupTarget|, |name|).
+                    1. If |importDecl|.Name has an `accessor` capture:
+                        1. Let |importValue| be ? `find an accessor` given |lookupTarget|, |name| and the `accessor` capture.
+                    1. Else:
+                        1. Let |importValue| be ? `Get`(|lookupTarget|, |name|).
         1. Else:
             1. If `Type`(|importsObject|) is not Object:
-                1. Throw a `TypeError`.
-
-            1. If |importDecl|.Sort is **func** and |importDecl|.Name matches *Property*:
+                1. If |importDecl|'s type is not `optional`:
+                    1. Throw a `TypeError`.
+                1. Let |importValue| be **undefined**.
+            1. Else if |importDecl|.Sort is **func** and |importDecl|.Name matches *Property*:
                 1. Let |importValue| be ? `find an accessor` given |importsObject|, |name| and the `accessor` capture.
             1. Else:
                 1. Let |importValue| be ? `Get`(|importsObject|, |name|).
@@ -836,6 +846,9 @@ To `read a scope of imports` given a list of import declarations |importDecls|, 
 1. Return |definitions|.
 
 To `read an import` given |importDecl|, |importValue| and |hostResourceTypes|:
+1. If |importDecl|'s type is `optional` and either |importValue| is **undefined** or **null**, or |importDecl| requires a [not present] resource type given |hostResourceTypes|:
+    1. Perform `mark as not present` given |importDecl| and |hostResourceTypes|.
+    1. Return the [not present] definition of |importDecl|.Sort.
 1. Match |importDecl|.Sort:
     1. **core module**: return ? `read the core module import` given |importDecl|.ModuleType and |importValue|.
     1. **func**: return ? `read the function import` given |importDecl|.FuncType, |importValue|, |importDecl|.Name and |hostResourceTypes|.
@@ -843,6 +856,19 @@ To `read an import` given |importDecl|, |importValue| and |hostResourceTypes|:
     1. **value**: return ? `read the value import` given |importDecl|.ValType, |importValue| and |hostResourceTypes|.
     1. **instance**: return ? `read the instance import` given |importDecl|.InstanceType, |importValue| and |hostResourceTypes|.
     1. **component**: return ? `read the component import` given |importDecl|.ComponentType and |importValue|.
+
+An import declaration |importDecl| *requires a not present resource type* given |hostResourceTypes| if either:
+1. |importDecl|.Sort is **func** or **value**, and |importDecl|'s type transitively refers to a resource type whose *abstract type key* |k| has |hostResourceTypes|[|k|] equal to **not-present**.
+1. |importDecl|.Sort is **instance**, and some export declaration of |importDecl|.InstanceType that is not `optional` requires a not present resource type given |hostResourceTypes|.
+
+To `mark as not present` given a declaration |importDecl| and |hostResourceTypes|:
+1. If |importDecl|.Sort is **type** and |importDecl| declares a resource type:
+    1. Let |abstractTypeKey| be the *abstract type key* of |importDecl|.
+    1. If |hostResourceTypes|[|abstractTypeKey|] does not exist:
+        1. Set |hostResourceTypes|[|abstractTypeKey|] to **not-present**.
+1. If |importDecl|.Sort is **instance**:
+    1. For each |exportDecl| of |importDecl|.InstanceType.Exports, in declaration order:
+        1. Perform `mark as not present` given |exportDecl| and |hostResourceTypes|.
 
 To `read the core module import` given |coreModuleType| and |importValue|:
 1. If |importValue| does not have a [[Module]] internal slot:
@@ -1002,8 +1028,12 @@ To `resolve a js global builtin` with String |name|:
 1. Let |remaining| be the portion of |name| after "js/global/".
 1. Let |projections| be the result of splitting |remaining| on "/".
 1. For each |projection| of |projections|:
+    1. If `Type`(|result|) is not Object:
+        1. Return **undefined**.
     1. Set |result| to ? `Get`(|result|, |projection|).
 1. Return |result|.
+
+A path that runs into something that is not an object resolves to **undefined**, so that an [`optional`] import of `wasm:js/global/a/b` is not present when `globalThis.a` is missing.
 
 TODO: Handle whitespace?
 TODO: Within the wasm scheme we're parsing this similar to a general URL, but no using the [canonical algorithm](https://url.spec.whatwg.org/). We don't need the general algorithm and it's a nice dependency to avoid. But are there future compatibility or extensibility reasons we should use it?
@@ -1020,9 +1050,13 @@ Exported resource types become [guest resource classes](#guest-resource-classes)
 
 A *Property* export becomes an accessor property on the exports object itself. All other exported component definitions are given JS definitions named `JSName`(|export|) on the exports object.
 
+An export that is [not present] is left out of this structure: it gets no property on the exports object, no guest resource class, no nested exports object and no member on its class.
+
 To `create guest resource classes` given an [instance record](#instance-records) |instance| and a list of export declarations |exportDecls|:
 1. Let |guestResourceClasses| be |instance|.[[GuestResourceClasses]].
 1. For each |export| of |exportDecls|, in declaration order:
+    1. If |export| is [not present]:
+        1. Continue.
     1. If |export|.Sort is **instance**:
         1. Perform `create guest resource classes` given |instance| and the exports of the exported instance.
         1. Continue.
@@ -1033,7 +1067,7 @@ To `create guest resource classes` given an [instance record](#instance-records)
     1. If |guestResourceClasses|[|abstractTypeKey|] exists:
         1. Continue.
     1. Let |resourceType| be the component resource type |export| refers to.
-    1. Let |arity| be the parameter count of the export of |exportDecls| whose name matches *Constructor* with a `resource` capture naming |export|, or 0 if there is none.
+    1. Let |arity| be the parameter count of the export of |exportDecls| whose name matches *Constructor* with a `resource` capture naming |export|, or 0 if there is none or it is not present.
     1. Let |class| be `create a guest resource class` given |instance|, |exportDecls|, |resourceType|, `JSName`(|export|) and |arity|.
     1. Set |guestResourceClasses|[|abstractTypeKey|] to |class|.
 
@@ -1046,6 +1080,8 @@ To `create the exports object` given an [instance record](#instance-records) |in
         1. Continue.
     1. If |export|.Name matches *Property*:
         1. Perform `define an accessor for a component function` given |instance|, |exportsObject|, |export| and **true**.
+        1. Continue.
+    1. If |export| is [not present]:
         1. Continue.
     1. Let |key| be `JSName`(|export|).
     1. Match |export|.Sort:
@@ -1085,6 +1121,8 @@ To `create a JS function for a component function` given an [instance record](#i
         1. Return `ToJSValue`(|componentResult|, |okType|).
 
 To `define an accessor for a component function` given an [instance record](#instance-records) |instance|, an object |target|, a function export |export| and a Boolean |enumerable|:
+1. If |export| is [not present]:
+    1. Return.
 1. Let |key| be `JSName`(|export|).
 1. Let |accessor| be the `accessor` capture of |export|.Name.
 1. Let |name| be the string-concatenation of |accessor|, " " and |key|.
@@ -1093,9 +1131,9 @@ To `define an accessor for a component function` given an [instance record](#ins
 1. If |accessor| is "get":
     1. Perform `DefinePropertyOrThrow`(|target|, |key|, PropertyDescriptor { [[Get]]: |func|, [[Set]]: **undefined**, [[Enumerable]]: |enumerable|, [[Configurable]]: **true** }).
 1. Else:
-    1. Perform `DefinePropertyOrThrow`(|target|, |key|, PropertyDescriptor { [[Set]]: |func| }).
+    1. Perform `DefinePropertyOrThrow`(|target|, |key|, PropertyDescriptor { [[Set]]: |func|, [[Enumerable]]: |enumerable|, [[Configurable]]: **true** }).
 
-The "set" case defines a partial descriptor, so it only replaces the [[Set]] field of the accessor property the matching `[get]` export already defined. The `"get "`/`"set "` prefix on the function name follows how JS names accessor functions.
+The "set" case leaves [[Get]] out of its descriptor, so it only replaces the [[Set]] field of the accessor property the matching `[get]` export already defined. If that `[get]` export is not present, there is no such property and the "set" case defines one that has only a setter. The `"get "`/`"set "` prefix on the function name follows how JS names accessor functions.
 
 To `invoke a component function` given an [instance record](#instance-records) |instance|, |componentFunc|, a Boolean |takesSelf|, |thisValue| and a List of JS values |args|:
 1. Let |paramTypes| be |componentFunc|.Params.
@@ -1174,11 +1212,24 @@ Which binding of the resolved module the component receives depends on the impor
 | instance | `import { a, b } from "JSName(decl)"` | one [named import](https://tc39.es/ecma262/multipage/ecmascript-language-scripts-and-modules.html#prod-NamedImports) per export of the instance type whose name is an `interfacename` or matches *Plain*, named `JSName` of that export |
 | core module, component | `import source M from "JSName(decl)"` | the [module source](https://github.com/tc39/proposal-source-phase-imports), as a `Module` or `Component` |
 
+ESM has no optional imports: importing a name that a module does not export is a `SyntaxError` when the module graph is linked. An [`optional`] import is therefore not requested by name. A bare type, function or value import that is `optional`, or an instance import whose type has `optional` exports, adds a [namespace import](https://tc39.es/ecma262/multipage/ecmascript-language-scripts-and-modules.html#prod-NameSpaceImport) of the same module specifier, and each `optional` import is read as a property of the module namespace object:
+
+| Import type | JS equivalent | Value |
+|---|---|---|
+| `optional` bare type, function, value | `import * as ns from "JSName(decl)"` | `ns.default` |
+| instance with `optional` exports | `import { a } from "JSName(decl)"` and `import * as ns from "JSName(decl)"` | the named import `a` for each export that is not `optional`, as above, and `ns.b` for each `optional` export `b` |
+
+If the module specifier of a top-level `optional` import fails to resolve, nothing is imported for it, and the import is read as if its value were **undefined** and so is not present. An `optional` instance import whose module specifier does resolve still imports its exports that are not `optional` by name.
+
+TODO: ESM has no import that tolerates a module specifier that fails to resolve. The failure rejects the load of the whole module graph, before any module in it is linked or evaluated. Leaving an import out needs a way around this.
+
 Reading the imports snapshots the resolved values, and so components cannot participate in cycles: a binding that is still uninitialized when the component is evaluated throws a `ReferenceError`. This matches how core modules work today with ESM-integration.
 
 Each resolved value is handed to [`read an import`](#read-the-imports-object) and the resulting definitions are passed to [`instantiate a component`](#instantiation).
 
-A component's exports become the bindings of its module namespace object. There is one binding per `JSName`(|export|), holding what [`create the exports object`](#create-the-exports-object) puts under that name, and no `default` binding. Exports matching *Property* have no binding, since a binding cannot be an accessor.
+A component's exports become the bindings of its module namespace object. There is one binding per `JSName`(|export|), holding what [`create the exports object`](#create-the-exports-object) puts under that name, and no `default` binding. Exports matching *Property* have no binding, since a binding cannot be an accessor. An export that is [not present] has no binding either.
+
+TODO: ESM fixes a module's export names when the module is linked. That is before a component's imports are read, and so before it is known which of its exports are present. Leaving a binding out needs a way around this.
 
 ## Follow ups
 
@@ -1188,6 +1239,10 @@ A component's exports become the bindings of its module namespace object. There 
 1. Do we support a reference equality protocol? `ToJSValue` creates a fresh resource object per lift, so two `borrow`s of one component-defined resource are two JS objects that do not compare equal. Reps are opaque and reusable after a drop, so an identity map would need careful invalidation.
 1. Do we let a JS constructor supply its own brand check?
 1. Should a `[get]`/`[set]` import fall back to a `Get`/`Set` on the target when the property is not an accessor? That would let data properties, `Proxy` traps and module namespace bindings satisfy a property import.
-1. How does a component feature test an import?
 1. How does a component pass one of its own functions to a JS callback, e.g. `add-event-listener`?
 1. Async function types, top-level await, and async start functions.
+
+
+[`optional`]: Text.md#-optionality
+[present]: Text.md#-optionality
+[not present]: Text.md#-optionality
