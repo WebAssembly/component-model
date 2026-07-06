@@ -517,9 +517,10 @@ spec-level function type, where the host can be the caller, the callee or even
 OnStart = Callable[[], list[any]]
 OnResolve = Callable[[Optional[list[any]]], None]
 OnCancel = Callable[[], None]
-FuncInst = Callable[[OnStart, OnResolve], OnCancel]
+FuncInst = Optional[Callable[[OnStart, OnResolve], OnCancel]]
 ```
-The parameters of `FuncInst` are:
+`FuncInst` may be `None` to represent the "not present" case of an `optional`
+function type. When present, the parameters of `FuncInst` are:
 * an `OnStart` callback that is called by the callee when it is ready to
   receive its arguments after waiting for any [backpressure] to subside;
 * an `OnResolve` callback that is called by the callee when it is ready to
@@ -787,10 +788,12 @@ takes a `FuncInst` (analogous to a Core WebAssembly [`funcinst`]) along with its
 runtime `OnStart` and `OnResolve` arguments (which are described above alongside
 their definitions). The `not lockdown` assertions require the host not to start
 any new calls or cancel any existing calls (which may execute guest code) once
-the store has been locked down.
+the store has been locked down. The `f is not None` assertion requires the host
+to check that an `optional` function is present before calling it.
 ```python
   def invoke(self, f: FuncInst, on_start: OnStart, on_resolve: OnResolve) -> OnCancel:
     assert(not self.lockdown)
+    assert(f is not None)
     self.nesting_depth += 1
     request_cancellation = f(on_start, on_resolve)
     self.nesting_depth -= 1
@@ -817,7 +820,9 @@ would be replaced by a single, higher-level `Store.instantiate` method of type
 [`module_instantiate`]. But for the Canonical ABI, just `lift` and `lower` are
 sufficient to define relevant ABI behavior.) `canon_lift` and `canon_lower` are
 defined below, combining all the intervening supporting definitions to specify
-the full runtime behavior of calls into and out of Core WebAssembly code.
+the full runtime behavior of calls into and out of Core WebAssembly code. The
+`None` `FuncInst` represents a function that is "not present", which `lower`
+turns into a core function that traps if called.
 ```python
   CoreFuncInst = Callable[[list[CoreValType]], list[CoreValType]]
 
@@ -830,13 +835,17 @@ the full runtime behavior of calls into and out of Core WebAssembly code.
     return func_inst
 
   def lower(self, f: FuncInst, ft: FuncType, opts: CanonicalOptions, inst: ComponentInstance) -> CoreFuncInst:
-    def core_func_inst(args: list[CoreValType]) -> list[CoreValType]:
-      assert(inst is current_instance())
-      assert(self.nesting_depth > 0)
-      flat_results = canon_lower(f, ft, opts, args)
-      assert(self.nesting_depth > 0)
-      return flat_results
-    return core_func_inst
+    if f is None:
+      assert(ft.optional)
+      return lambda _: trap()
+    else:
+      def core_func_inst(args: list[CoreValType]) -> list[CoreValType]:
+        assert(inst is current_instance())
+        assert(self.nesting_depth > 0)
+        flat_results = canon_lower(f, ft, opts, args)
+        assert(self.nesting_depth > 0)
+        return flat_results
+      return core_func_inst
 ```
 
 Lastly, the `Store.tick` method does not have an analogue in Core WebAssembly
@@ -3363,7 +3372,8 @@ def lower_flat_values(cx, max_flat, vs, ts, out_param = None):
 
 Using the above supporting definitions, we can describe the static and dynamic
 semantics of component-level [`canon`] definitions. The following subsections
-cover each of these `canon` cases.
+cover each of these `canon` cases (❓ except for `optional.present`, which is
+defined as part of the [text format explainer](Text.md#-optionality)).
 
 ### `canonopt` Validation
 

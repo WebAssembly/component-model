@@ -782,6 +782,18 @@ def test_i64_borrows():
   lift_and_run(other_opts, other_inst, other_ft, core_other, on_start, lambda _: ())
 
 
+def test_optional_funcs():
+  store = Store()
+  inst = ComponentInstance(store)
+
+  ft = FuncType([], [], optional = True)
+  missing_core_func = store.lower(None, ft, mk_opts(), inst)
+  def core_func(args):
+    expect_fail(lambda: missing_core_func([]))
+    return []
+  lift_and_run(mk_opts(), inst, FuncType([], []), core_func, lambda:[], lambda _:())
+
+
 def test_async_to_async():
   producer_heap = Heap(10)
   producer_opts = mk_opts(MemInst(producer_heap.memory, 'i32'))
@@ -3229,6 +3241,7 @@ test_trap_propagation()
 test_cross_component_realloc()
 test_handles()
 test_i64_borrows()
+test_optional_funcs()
 test_async_to_async()
 test_async_callback()
 test_callback_interleaving()

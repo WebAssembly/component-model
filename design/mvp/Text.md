@@ -36,6 +36,7 @@ shipped as part of a future WASI Developer Preview release:
 * 📡: getters and setters
 * ➡️: `stream.forward` and `future.forward` built-ins
 * 💍: the `union` type
+* ❓: `optional`
 
 
 ## Grammar
@@ -280,6 +281,7 @@ instances above:
 instance       ::= (instance <id>? <instanceexpr>)
 instanceexpr   ::= (instantiate <componentidx> <instantiatearg>*)
                  | <inlineexport>*
+                 | (type <typeidx>) <inlineexport>* ❓
 instantiatearg ::= (with <name> <externidx>)
                  | (with <name> (instance <inlineexport>*))
 name           ::= <core:name>
@@ -290,6 +292,11 @@ Components may import and export various core definitions when they are
 compatible with the [shared-nothing] model, which currently means only `module`
 (since modules are pure immutable code) but may in the future include, e.g.,
 `data` (since data segments are pure immutable data).
+
+❓ The `<typeidx>` immediate of the `(type <typeidx>) <inlineexport>*` form of
+`instanceexpr` becomes the type of the resulting `instance` definition and
+validation requires that the `<inlineexport>`s match this **ascribed** type
+as described [below](#type-checking).
 
 Component-level `name` literals reuse the Core WebAssembly text format's
 [`core:name`] quoted-string-literal syntax which includes literals such as
@@ -596,9 +603,13 @@ valtype       ::= <typeidx>
 keytype       ::= bool | s8 | u8 | s16 | u16 | s32 | u32 | s64 | u64 | char | string 🗺️
 resourcetype  ::= (resource (rep i32) (dtor core-prefix(<core:funcidx>))?)
                 | (resource (rep i64) (dtor core-prefix(<core:funcidx>))?) 🐘
-functype      ::= (func async? (param <labellit> <valtype>)* (result <valtype>)?)
+functype      ::= (func <optional?> <async?> (param <labellit> <valtype>)* (result <valtype>)?)
+optional?     ::= ε
+                | optional ❓
+async?        ::= ε
+                | async 🔀
 componenttype ::= (component <componentdecl>*)
-instancetype  ::= (instance <instancedecl>*)
+instancetype  ::= (instance <optional?> <instancedecl>*)
 componentdecl ::= <importdecl>
                 | <instancedecl>
 instancedecl  ::= core-prefix(<core:type>)
@@ -915,9 +926,10 @@ shared-nothing functions, resources, components, and component instances:
 The `func` type constructor describes a component-level function definition
 that takes a list of `valtype` parameters with [strongly-unique] names and
 optionally returns a `valtype`. The optional `async` effect type indicates that
-calling the function may block (because the function transitively calls a
-blocking built-in like `waitable-set.wait` or blocks on an imported `async`
-function).
+calling the function may block (as described in the [concurrency explainer]).
+The `optional` immediate indicates that the function might not be present, in
+which case the function will trap if called at runtime and thus must be guarded
+by testing `optional.present` (as described in the [optionality] section).
 
 The `resource` type constructor creates a fresh type for each instance of the
 containing component (with "freshness" and its interaction with general
@@ -932,13 +944,11 @@ present), allowing the implementing component to perform clean-up like freeing
 linear memory allocations. A destructor for a `resource (rep $T)` must have type
 `($T) -> ()`.
 
-The `instance` type constructor describes a list of named, typed definitions
-that can be imported or exported by a component. Informally, instance types
-correspond to the usual concept of an "interface" and instance types thus serve
-as static interface descriptions. In addition to the S-Expression text format
-defined here, which is meant to go inside component definitions, interfaces can
-also be defined as standalone, human-friendly text files in the [`wit`](WIT.md)
-[Interface Definition Language].
+The `instance` type constructor describes an "instance", which is a bundle of
+named, typed definitions. Like other types of definitions, instances can be
+imported, defined locally, and exported. The `optional` immediate indicates that
+the instance may or may not be present as a single atomic unit (as described in
+the [optionality] section).
 
 The `component` type constructor is symmetric to the core `module` type
 constructor and contains *two* lists of named definitions for the imports
@@ -1129,16 +1139,10 @@ all 5 variations of `$ListListStringX` are considered equal since, after
 decoding, they all have the same AST.
 
 Next, the type equality relation on ASTs is relaxed to a more flexible
-[subtyping] relation. Currently, subtyping is only relaxed for `module`,
-`instance` and `component` types, but may be relaxed for more type constructors
-in the future to better support API Evolution (being careful to understand how
-subtyping manifests itself in the wide variety of source languages so that
-subtype-compatible updates don't inadvertently break source-level clients).
-
-Module, component and instance subtyping allows a subtype to export more and
-import less than is declared by the supertype, ignoring the exact order of
-imports and exports and considering only names. For example, here, `$I1` is a
-subtype of `$I2`:
+[subtyping] relation. Module, component and instance subtyping allows a subtype
+to export more and import less than is declared by the supertype, ignoring the
+exact order of imports and exports and considering only names. For example,
+here, `$I1` is a subtype of `$I2`:
 ```wat
 (component
   (type $I1 (instance
@@ -1271,6 +1275,37 @@ the types `$T2` and `$T3` are equal to each other but not to `$T1`. These
 type-checking rules for aliases of type exports mirror the *elimination* rule
 of [existential types]  (∃T).
 
+❓ Similarly, abstract types in the exports of an `instance` type ascribed to a
+collection of `inlineexport`s via an `instance` definition also generate fresh
+types. For example, given the following component:
+```wat
+(component $C
+  (type $R (resource (rep i32)))
+  (func $f (result (own $R)) (canon lift ...))
+  (type $IT (instance
+    (alias outer $C $R (type $R))
+    (export "T1" (type (eq $R)))
+    (export "T2" (type $T2 (sub resource)))
+    (export "f" (func (result (own $T2))))
+  ))
+  (instance $i (type $IT)
+    (export "T1" (type $R))
+    (export "T2" (type $R))
+    (export "f" (func $f))
+  )
+  (alias export $i "T1" (type $T1))
+  (alias export $i "T2" (type $T2))
+  (alias export $i "f" (func $f2)) ;; $f2 : (func (result (own $T2)))
+)
+```
+the types `$R` and `$T1` are equal, but `$T2` is generated fresh and thus not
+equal to the others. When validating that the `inlineexport`s match the ascribed
+type, the type supplied for each `type` export is substituted for all uses of
+that export in the subsequent exports of the ascribed type (like `instantiate`
+does for type imports). Thus, `$f` is accepted for the `f` export because `$R`
+was supplied for `T2`, whereas the type of `$f2` hides `$R` with the fresh
+abstract type `$T2` instead.
+
 Next, we consider resource type *definitions* which are a *third* source of
 abstract types. Unlike the abstract types introduced by type imports and
 exports, resource type definitions provide canonical built-ins for setting and
@@ -1383,7 +1418,73 @@ rule of [universal types]  (∀T).
 Importantly, this type substitution performed by the parent is not visible to
 the child at validation- or run-time. In particular, there are no runtime
 casts that can "see through" to the original type parameter, avoiding
-avoiding the usual [type-exposure problems with dynamic casts][non-parametric parametricity].
+the usual [type-exposure problems with dynamic casts][non-parametric parametricity].
+
+❓ Validation of `instantiate` allows `type` imports to be omitted and,
+similarly, validation of an `instance` definition with an ascribed type allows
+the ascribed type's `type` exports to be omitted. In both cases, a type is
+automatically provided according to the bound that the type of the
+`instantiate`d `componentidx` or the ascribed type (resp.) declares for the
+omitted import or export:
+* For an `eq` bound, the transitive target of the `eq` bound is provided.
+* For a `sub` bound, a fresh, abstract resource type is generated and provided.
+
+The fresh type generated for `sub` bounds is equivalent to what could be
+generated and passed explicitly using a utility child component. For example,
+the fresh resource type generated for `$child`'s `t` import in this component:
+```wat
+(component
+  (component $Child
+    (import "t" (type (sub resource)))
+  )
+  (instance $child (instantiate $Child))
+)
+```
+is equivalent to the `fresh` resource type in the following component:
+```wat
+(component
+  (component $FreshMaker
+    (type $fresh (resource (rep i32)))
+    (export "fresh" (type $fresh))
+  )
+  (instance $freshMaker (instantiate $FreshMaker))
+  (alias export $freshMaker "fresh" (type $fresh))
+  (component $Child
+    (import "t" (type (sub resource)))
+  )
+  (instance $child (instantiate $Child (with "t" (type $fresh))))
+)
+```
+
+Based on these rules, the following component is valid, but if either
+commented-out definition replaced the uncommented definition that follows it,
+the component would be invalid:
+```wat
+(component $P
+  (import "C1" (component $C1
+    (import "T" (type $T (sub resource)))
+    (export "U" (type $U (eq $T)))
+    (export "foo" (func (result (own $U))))
+  ))
+  (import "C2" (component $C2
+    (import "T" (type $T (sub resource)))
+    (import "foo" (func (result (own $T))))
+  ))
+  (instance $c1 (instantiate $C1))
+  (alias export $c1 "U" (type $U))     ;; $U = <fresh1>
+  (alias export $c1 "foo" (func $foo)) ;; $foo : (func (result (own <fresh1>)))
+  ;; (instance (instantiate $C2        ;; ❌ $foo does not match (func (result (own <fresh2>)))
+  ;;   (with "foo" (func $foo))
+  ;; ))
+  (instance (instantiate $C2
+    (with "T" (type $U))
+    (with "foo" (func $foo))
+  ))
+  (export $V "U" (type $U))
+  ;; (export "foo" (func $foo))        ;; ❌ $foo's type is not externally visible
+  (export "foo" (func $foo) (func (result (own $V))))
+)
+```
 
 In summary: all type constructors are *structural* with the exception of
 `resource`, which is *abstract* and *generative*. Type imports and exports that
@@ -1590,6 +1691,305 @@ exports are available for reference by `canon lower`. Without this separation
 (if `$Main` contained the `memory` and allocation functions), there would be a
 cyclic dependency between `canon lower` and `$Main` that would have to be
 broken using an auxiliary module performing `call_indirect`.
+
+#### ❓ Optionality
+
+If the type of an imported or exported function or instance is declared
+`optional`, the receiver must be prepared to handle a special "not present"
+case. To detect whether or not an `optional` function or instance is present,
+core wasm code can import and call a core function of type `[] -> [i32]`,
+returning a boolean, generated by the following `canon` definition whose
+`<externidx>` must refer to a function or instance:
+```ebnf
+canon ::= ...
+        | (canon optional.present <externidx> (core func <id>?)) ❓
+```
+The `optional.present`-defined functions are constant-valued and this constant
+can be inlined if known at compile-time. In particular, if the type of the
+function or instance is not `optional`, the constant is always `1`. Unlike most
+other ABI built-ins, `optional.present` can be called at any time (including
+during `realloc` and `post-return`).
+
+For example, the following component imports an `optional` component-level
+function `now`, which is then imported by core wasm code as a core wasm function
+using `lower` as usual along with the boolean produced by `optional.present`:
+```wat
+(component
+  (import "now" (func $now optional (result f64)))
+  (canon lower (func $now) (core func $core-now))
+  (canon optional.present (func $now) (core func $has-now))
+  (core module $Main
+    (import "" "now" (func $now (result f64)))
+    (import "" "has-now" (func $has-now (result i32)))
+    ...
+  )
+  (core instance (instantiate $Main (with "" (instance
+    (export "now" (func $core-now))
+    (export "has-now" (func $has-now))
+  ))))
+)
+```
+If the `...` code in this example for whatever reason calls `now` when `has-now`
+returns `0`, there is a trap. Thus, `optional` functions are always "real"
+functions (with an associated `funcidx` and `func` type); they just have a
+sentinel "always traps" case. A function defined by `canon lift` is always
+present, even if its type is declared `optional`.
+
+For `(instance optional ...)` imports and exports, whether the instance is
+present is a property of the instance itself (so that, e.g., an `optional`
+instance with no exports is still either present or not present). When an
+instance is not present, *none* of the instance's contained functions and
+instances are present, whether or not they are declared `optional`, 🪙 and all
+contained values have a `none` value of type `(option T)` (where `T` is the
+value's declared type). Conversely, when an instance *is* present, *all* of its
+contained non-`optional` instances and functions are present, 🪙 and all
+contained values have a `some` value. Thus, `optional` instances allow
+components to describe atomic sets of functions and values, allowing client code
+to not have to worry about handling arbitrary subsets. For example, in the
+following component, `has-j`, `has-f` and `has-g` always return the same value
+as `has-i`. Consequently, importing and calling only `has-i` would cover `j`,
+`f` and `g`. However, because `h` is independently declared `optional`, `has-h`
+may return `0` even when `has-i` returns `1`.
+```wat
+(component
+  (import "i" (instance $i optional
+    (export "j" (instance
+      (export "f" (func))
+    ))
+    (export "g" (func))
+    (export "h" (func optional))
+  ))
+  (core module $M
+    (import "" "has-i" (func (result i32)))
+    (import "" "has-j" (func (result i32)))
+    (import "" "has-f" (func (result i32)))
+    (import "" "has-g" (func (result i32)))
+    (import "" "has-h" (func (result i32)))
+    ...
+  )
+  (alias export $i "j" (instance $j)) ;; $j : (instance optional (export "f" (func)))
+  (alias export $j "f" (func $f))     ;; $f : (func optional)
+  (alias export $i "g" (func $g))     ;; $g : (func optional)
+  (alias export $i "h" (func $h))     ;; $h : (func optional)
+  (canon optional.present (instance $i) (core func $has-i))
+  (canon optional.present (instance $j) (core func $has-j))
+  (canon optional.present (func $f) (core func $has-f))
+  (canon optional.present (func $g) (core func $has-g))
+  (canon optional.present (func $h) (core func $has-h))
+  (core instance (instantiate $M (with "" (instance
+    (export "has-i" (func $has-i))
+    (export "has-j" (func $has-j))
+    (export "has-f" (func $has-f))
+    (export "has-g" (func $has-g))
+    (export "has-h" (func $has-h))
+  ))))
+)
+```
+As suggested by the types in comments above, projecting a function or nested
+instance out of an `optional` instance via `alias export` adds `optional` to its
+type if it's not already set. 🪙 Similarly, projecting a value of type `T`
+produces a value of type `(option T)`. `alias export` currently rejects
+projecting `core module` and `component` exports from an `optional` instance,
+although this restriction may be relaxed in the future by adding `optional` to
+`core module` and `component` types. `alias export` does allow projecting `type`
+exports (unmodified) as discussed at the end of this section.
+
+Symmetrically, an `optional` instance may be *constructed* by supplying
+`optional` definitions for non-`optional` exports of the instance's ascribed
+type. At instantiation-time, the constructed instance is present if and only
+if *all* of these non-`optional`-coerced definitions are present, ensuring the
+abovementioned atomicity. This coercion allows `optional` instances to be
+flexibly destructured and reconstructed. For example, the following component
+appends `$h` to the instance `$i` to produce a bigger instance `$j`, such that
+`j` is present if and only if both `i` and `h` are present. The presence of `g`
+has no impact on the presence of `j` but, if `j` is not present (e.g., because
+`h` is not present), `j`'s `g` export is not present. If `$J` were
+non-`optional` this component would be invalid.
+```wat
+(component
+  (import "i" (instance $i optional
+    (export "f" (func))
+    (export "g" (func optional))
+  ))
+  (alias export $i "f" (func $f)) ;; $f : (func optional)
+  (alias export $i "g" (func $g)) ;; $g : (func optional)
+  (import "h" (func $h optional))
+  (type $J (instance optional
+    (export "f" (func))
+    (export "g" (func optional))
+    (export "h" (func))
+  ))
+  (instance $j (type $J)
+    (export "f" (func $f))
+    (export "g" (func $g))
+    (export "h" (func $h))
+  )
+)
+```
+
+Instance and function subtyping is extended in general so that non-`optional`
+definitions can be supplied for `optional` definitions that they otherwise
+match. For example, the following component is valid:
+```wat
+(component
+  (import "f" (func $f (result string)))
+  (component $Child
+    (import "optional-f" (func optional (result string)))
+  )
+  (instance (instantiate $Child (with "optional-f" (func $f))))
+)
+```
+
+When validating the `with` arguments of `instantiate` or the `export` arguments
+of an `instance` definition with an ascribed type, `optional` imports and
+exports (resp.) are allowed to be omitted, in which case the sentinel "not
+present" value is automatically supplied. For example, the following component
+is valid:
+```wat
+(component
+  (import "f" (func $f))
+  (component $Child
+    (import "f" (func))
+    (import "optional-g" (func optional))
+  )
+  (instance (instantiate $Child (with "f" (func $f))))
+  (type $IT (instance
+    (export "f" (func))
+    (export "optional-g" (func optional))
+  ))
+  (instance (type $IT) (export "f" (func $f)))
+)
+```
+However, the above flexibility is only present when validating `instantiate` and
+instance type ascriptions. This flexibility cannot be soundly added as a general
+subtyping rule since, when combined with the other subtyping rules, it would
+introduce multiple non-confluent coercion paths for some subtype+supertype
+pairs. For example, the following component is invalid, but would become valid
+if the ❌ definition were replaced with the commented-out definitions which
+introduce an intermediate instance `j` with an ascribed type.
+```wat
+(component
+  (import "i" (instance $i
+    (export "f" (func))
+  ))
+  (type $JT (instance
+    (export "f" (func))
+    (export "optional-g" (func optional))
+  ))
+  (component $Child
+    (import "j" (instance (type $JT)))
+  )
+  (instance (instantiate $Child (with "j" (instance $i)))) ;; ❌
+  ;; (instance $j (type $JT)
+  ;;   (export "f" (func $i "f"))
+  ;; )
+  ;; (instance (instantiate $Child (with "j" (instance $j)))) ;; ✅
+)
+```
+
+Types cannot be marked `optional` but *can* be projected from `optional`
+instances via `alias export`, which works the same as if the instance were
+non-`optional` and thus does not depend on whether the instance is present at
+runtime. For example, the following valid component describes two atomic units
+of `optional` functionality that share the resource type `t`, either of which
+may be present without the other, along with a non-`optional` function and [ABI
+built-ins](#canonical-built-ins) that use `t` and `u`:
+```wat
+(component $C
+  (import "i" (instance $i optional
+    (export "t" (type $t (sub resource)))
+    (export "f" (func (result (own $t))))
+  ))
+  (alias export $i "t" (type $t))
+  (import "j" (instance $j optional
+    (export "u" (type $u (sub resource)))
+    (export "g" (func (result (tuple (own $t) (own $u)))))
+  ))
+  (alias export $j "u" (type $u))
+  (import "h" (func (result (tuple (own $t) (own $u)))))
+  (canon resource.drop $t (core func $t-drop))
+  (canon resource.drop $u (core func $u-drop))
+  ...
+)
+```
+The way to understand the above component is that, according to the general
+[F-ing module] semantics of type imports/exports, the abstract types introduced
+by `t` and `u` are semantically hoisted to the top-level of the component as
+universal type quantifiers (`∀T,U.<component>`) that must be unconditionally
+provided by a client before all the imported functions, instances and values
+that refer to these types. Thus, when `i` is not present, there is still some
+abstract type parameter "`T`", just not an instance that has an export named
+"`t`" that is equal to `T`. Consequently, as the following example demonstrates,
+it is possible to instantiate the above component passing "not present" for `i`
+and `j`, but still supply normal resource types `T` and `U` along with a working
+`h` defined for these types:
+```wat
+(component
+  (component $C ... as above ...)
+  (type $T (resource (rep i32) (dtor ...)))
+  (type $U (resource (rep i32) (dtor ...)))
+  (func $h (result (tuple (own $T) (own $U))) (canon lift ...))
+  (component $Helper
+    (import "t" (type $t (sub resource)))
+    (import "u" (type $u (sub resource)))
+    (import "i" (instance $i optional
+      (export "t" (type (eq $t)))
+      (export "f" (func (result (own $t))))
+    ))
+    (export "i" (instance $i))
+    (import "j" (instance $j optional
+      (export "u" (type (eq $u)))
+      (export "g" (func (result (tuple (own $t) (own $u)))))
+    ))
+    (export "j" (instance $j))
+  )
+  (instance $helper (instantiate $Helper
+    (with "t" (type $T))
+    (with "u" (type $U))
+  ))
+  (instance $c (instantiate $C
+    (with "i" (instance $helper "i"))
+    (with "j" (instance $helper "j"))
+    (with "h" (func $h))
+  ))
+)
+```
+
+As already described above in the [type checking] section, type imports may be
+omitted from `instantiate` and type exports may be omitted from instance type
+ascriptions (in which case the target of an `eq`-bound type is supplied
+automatically or, for `sub`-bounds, a fresh abstract type is generated). This
+same rule applies transitively to any `type` exports inside omitted `optional`
+instances. For example, the following parent component is valid (if weird):
+```wat
+(component
+  (component $Child
+    (import "i" (instance $i optional
+      (export "t" (type $t (sub resource)))
+      (export "foo" (func (result (own $t))))
+    ))
+    (alias export $i "foo" (func $foo))
+    (canon optional.present (instance $i) (core func $has-i))
+    ...
+    (alias export $i "t" (type $t))
+    (export "u" (type $t))
+    (func (export "bar") (param "b" (option (borrow $t)))
+      (canon lift ...)
+    )
+  )
+  (instance $child (instantiate $Child))
+  (alias export $child "u" (type $u))
+  (alias export $child "bar" (func $bar))
+  ...
+)
+```
+In this example, a fresh abstract type is generated by the parent for the `t`
+type parameter of `$child` and substituted for the uses of `t` in the types of
+`bar` and `u`. Because the fresh type is *abstract*, the parent component cannot
+define `resource.new $u` and thus has no way to create a handle that can be
+passed to `bar`. However, `bar` *can* be successfully called with `none` and
+thus `bar` must be careful to call `has-i` before calling `foo` to avoid
+trapping.
 
 #### Canonical Built-ins
 
@@ -3273,7 +3673,6 @@ For some use-case-focused, worked examples, see:
 [ABI]: https://en.wikipedia.org/wiki/Application_binary_interface
 [Environment Variables]: https://en.wikipedia.org/wiki/Environment_variable
 [Linear]: https://en.wikipedia.org/wiki/Substructural_type_system#Linear_type_systems
-[Interface Definition Language]: https://en.wikipedia.org/wiki/Interface_description_language
 [Subtyping]: https://en.wikipedia.org/wiki/Subtyping
 [Universal Types]: https://en.wikipedia.org/wiki/System_F
 [Existential Types]: https://en.wikipedia.org/wiki/System_F
@@ -3283,6 +3682,7 @@ For some use-case-focused, worked examples, see:
 [Generative]: https://www.researchgate.net/publication/2426300_A_Syntactic_Theory_of_Type_Generativity_and_Sharing
 [Avoidance Problem]: https://counterexamples.org/avoidance.html
 [Non-Parametric Parametricity]: https://people.mpi-sws.org/~dreyer/papers/npp/main.pdf
+[F-ing Module]: https://people.mpi-sws.org/~rossberg/f-ing/
 
 [module-linking]: https://github.com/WebAssembly/module-linking/blob/main/proposals/module-linking/Explainer.md
 [type-imports]: https://github.com/WebAssembly/proposal-type-imports/blob/master/proposals/type-imports/Overview.md
@@ -3297,6 +3697,8 @@ For some use-case-focused, worked examples, see:
 [reference types]: https://github.com/WebAssembly/reference-types/blob/master/proposals/reference-types/Overview.md
 [GC ABI Option]: https://github.com/WebAssembly/component-model/issues/525
 
+[Type Checking]: #type-checking
+[Optionality]: #-optionality
 [Strongly-unique]: #name-uniqueness
 
 [Donut Wrapped]: Explainer.md#virtualization-and-donut-wrapping

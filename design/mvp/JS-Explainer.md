@@ -397,6 +397,26 @@ c.incrementOnce();  // 2
 
 As in the importing a resource case above, component names are converted to JS names. This allows an export of `counter` to become a JS class named `Counter`, and `increment-once` to become `incrementOnce`.
 
+### ❓ Optional imports and exports
+
+Functions and instances imported or exported by a component can be declared [`optional`](./Text.md#-optionality), meaning they may not be present:
+
+```wat
+(type (component
+  (import "now" (func optional (result f64)))
+  (export "healthy" (func optional (result bool)))
+))
+```
+
+An `optional` import is not present when its value is `undefined` or `null`, for example when it is left out of the imports object. An `optional` export that is not present has no property on the exports object:
+
+```js
+const { instance } = await WebAssembly.instantiate(bytes, {});  // `now` is not present
+instance.exports.healthy?.();  // `healthy` may not be present
+```
+
+A resource type import can also be left out. No JS value then converts to the resource type, and `optional` imports read off its constructor, such as an `optional` `[method]`, are not present.
+
 ## Status
 
 The following have no binding yet:

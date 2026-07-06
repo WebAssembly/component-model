@@ -77,6 +77,7 @@ core:inlineexport   ::= n:<core:name> si:<core:sortidx>                    => (e
 instance            ::= ie:<instanceexpr>                                  => (instance ie)
 instanceexpr        ::= 0x00 c:<componentidx> arg*:vec(<instantiatearg>)   => (instantiate c arg*)
                       | 0x01 e*:vec(<inlineexport>)                        => e*
+                      | 0x02 i:<typeidx> e*:vec(<inlineexport>)            => (type i) e* ❓
 instantiatearg      ::= n:<name>  si:<sortidx>                             => (with n si)
 name                ::= n:<core:name>                                      => n
 sortidx             ::= sort:<sort> idx:<u32>                              => (sort idx)
@@ -102,11 +103,30 @@ Notes:
   sort, but would be extended to accept other sorts as core wasm is extended.
 * Validation of `instantiate` requires each `<externname>` in `c` to match a
   `name` in a `with` argument (using plain string equality) and for the types to
-  match.
-* When validating `instantiate`, after each individual type-import is supplied
-  via `with`, the actual type supplied is immediately substituted for all uses
-  of the import, so that subsequent imports and all exports are now specialized
-  to the actual type.
+  match ❓ unless the `<externname>` names a type import or an import whose type
+  is `optional`, in which case no `with` argument need be given.
+* When validating `instantiate`, the actual type supplied for a type import is
+  immediately substituted for all uses of the import, so that subsequent imports
+  and all exports are now specialized to the actual type. ❓ When a type import
+  is given no `with` argument, the type substituted is determined by the
+  import's bound in the type of `c`: the type referenced by an `eq` bound or,
+  for a `sub` bound, a fresh resource type. When an `optional` instance import
+  is given no `with` argument, each `type` export of its `instance` type
+  (transitively through nested `instance` exports) is substituted in the same
+  way (see [optionality]).
+* ❓ Validation of an `instanceexpr` with an ascribed `typeidx` requires that the
+  `typeidx` refer to an `instance` type and the given `inlineexport*` match the
+  `export`s of that `instance` type, substituting the type supplied for each
+  `type` `export` for all uses of that `export` in subsequent `export`s (in the
+  same manner as `instantiate`), with the additional allowances that:
+  `optional` definitions can be supplied for non-`optional` `export`s of an
+  `optional` instance; and the `optional` `export`s and `type` `export`s in an
+  `instance` type can be omitted (in the same manner as `instantiate`). The
+  resulting `instanceidx`'s type is then the ascribed type with fresh abstract
+  types for its `sub`-bound `type` exports and with superfluous `inlineexport`s
+  ignored.
+* If a `typeidx` is not given to the `instanceexpr`, the resulting
+  `instanceidx`'s type is inferred from the `componentidx` or `inlineexport*`.
 * The indices in `sortidx` are validated according to their `sort`'s index
   spaces, which are built incrementally as each definition is validated.
 
@@ -123,6 +143,9 @@ Notes:
 * Reused Core binary rules: (variable-length encoded) [`core:u32`]
 * For (`core`) `export` aliases, `i` is validated to refer to a (core) instance
   in the (core) instance index space that exports `n` with the specified `sort`.
+  ❓ If `i`'s type is `optional`, `sort` must not be `core module` or
+  `component`, and an aliased `func` or `instance` is given an `optional` type
+  (see [optionality]).
 * For `outer` aliases:
   * `ct` is validated to be *less than or equal to* the number of enclosing
     "scopes" (where a "scope" is one of: a `component` definition, a `component`
@@ -223,13 +246,21 @@ labellit      ::= len:<u32> l:<label>                         => "l"  (if len = 
 valtype       ::= i:<typeidx>                                 => i
                 | pvt:<primvaltype>                           => pvt
 resourcetype  ::= 0x3f t:<core:valtype> f?:<core:funcidx>?    => (resource (rep t) (dtor f)?)
-functype      ::= 0x40 ps:<paramlist> rs:<resultlist>         => (func ps rs)
-                | 0x43 ps:<paramlist> rs:<resultlist>         => (func async ps rs)
-paramlist     ::= lt*:vec(<labelvaltype>)                     => (param lt)*
+functype      ::= 0x40 pr:<paramsresult>                      => (func pr)
+                | 0x43 pr:<paramsresult>                      => (func async pr) 🔀
+                | 0x44 i*:<funcimms> pr:<paramsresult>        => (func i* pr) ❓
+paramsresult  ::= p*:vec(<labelvaltype>) r:<resultlist>       => (param p)* r
 resultlist    ::= 0x00 t:<valtype>                            => (result t)
                 | 0x01 0x00                                   =>
+funcimms      ::= 0x00                                        =>
+                | 0x01                                        => optional ❓
+                | 0x02                                        => async 🔀
+                | 0x03                                        => optional async ❓🔀
 componenttype ::= 0x41 cd*:vec(<componentdecl>)               => (component cd*)
 instancetype  ::= 0x42 id*:vec(<instancedecl>)                => (instance id*)
+                | 0x45 o?:<optional?> id*:vec(<instancedecl>) => (instance o? id*) ❓
+optional?     ::= 0x00                                        =>
+                | 0x01                                        => optional ❓
 componentdecl ::= 0x03 id:<importdecl>                        => id
                 | id:<instancedecl>                           => id
 instancedecl  ::= 0x00 t:<core:type>                          => t
@@ -312,6 +343,7 @@ canon    ::= 0x00 0x00 f:<core:funcidx> opts:<opts> ft:<typeidx> => (canon lift 
            | 0x02 rt:<typeidx>                                   => (canon resource.new rt (core func))
            | 0x03 rt:<typeidx>                                   => (canon resource.drop rt (core func))
            | 0x04 rt:<typeidx>                                   => (canon resource.rep rt (core func))
+           | 0x07 si:<sortidx>                                   => (canon optional.present si (core func)) ❓
            | 0x24                                                => (canon backpressure.inc (core func)) 🔀
            | 0x25                                                => (canon backpressure.dec (core func)) 🔀
            | 0x09 rs:<resultlist> opts:<opts>                    => (canon task.return rs opts (core func)) 🔀
@@ -377,7 +409,8 @@ Notes:
 * When there is no `string-encoding` present, the default value is `utf8`.
   For all other values, the default value is "none".
 * Validation of the individual canonical definitions is described in
-  [`CanonicalABI.md`](CanonicalABI.md#canonical-definitions).
+  [`CanonicalABI.md`](CanonicalABI.md#canonical-definitions) and
+  [`Text.md`](Text.md#canonical-definitions).
 
 
 ## 🪙 Start Definitions
@@ -577,6 +610,7 @@ named once.
 * The opcodes (for types, canon built-ins, etc) should be re-sorted
 * The two `list` type codes should be merged into one with an optional immediate
   and similarly for `func`.
+* The redundant opcodes introduced for `optional` should be merged.
 * The redundant `0x00` and `0x01` opcodes of `nameattributes` will be merged.
 * The vestigial `0x00` in `thread.*` and `waitable-set.*` built-ins may be
   removed.
@@ -608,6 +642,7 @@ named once.
 
 [Strongly-unique]: Text.md#name-uniqueness
 [Canonical Interface Name]: Text.md#-canonical-interface-name
+[Optionality]: Text.md#-optionality
 
 [type-imports]: https://github.com/WebAssembly/proposal-type-imports/blob/master/proposals/type-imports/Overview.md
 [module-linking]: https://github.com/WebAssembly/module-linking/blob/main/proposals/module-linking/Explainer.md
