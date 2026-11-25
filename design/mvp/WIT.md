@@ -369,7 +369,7 @@ world union-my-world-b {
 🏷️ When a world being included contains plain-named imports or exports that
 reference a named interface (using the `id: use-path` syntax), the `with`
 keyword renames the plain-name label while preserving the underlying
-`(implements "I")` annotation in the encoding. For example:
+`(implements "I")` attribute in the encoding. For example:
 
 ```wit
 package local:demo;
@@ -1261,7 +1261,7 @@ interface calc {
 }
 ```
 
-**First, add new items under an `@unstable` annotation with a `feature` specified:**
+**First, add new items under an `@unstable` attribute with a `feature` specified:**
 
 ```wit
 package examples:fgates-calc@0.1.1;
@@ -1290,7 +1290,7 @@ At this point, consumers of the WIT can enable feature `fgates-calc-minus` throu
 
 Note that, at least until subtyping is relaxed in the Component Model, if we had to *add* a new case to `calc-error`, this would be a *breaking change* and require either a new major version or adding a second, distinct `variant` definition used by new functions.
 
-**Second, when the feature is ready to be stabilized, switch to a `@since` annotation:**
+**Second, when the feature is ready to be stabilized, switch to a `@since` attribute:**
 
 ```wit
 package examples:fgates-calc@0.1.2;
@@ -1338,7 +1338,7 @@ interface calc {
 }
 ```
 
-**First: Add the `@deprecated` annotation to the relevant item in a new version**
+**First: Add the `@deprecated` attribute to the relevant item in a new version**
 
 ```wit
 package examples:fgates-deprecation@0.1.2;
@@ -2253,8 +2253,8 @@ able to be used to compile a component without additional type information.
 
 🏷️ When a world imports or exports a named interface with a custom plain name
 (using the `id: use-path` syntax), the encoding uses the `(implements "I")`
-annotation defined in [Text.md](Text.md#import-and-export-definitions) to indicate which
-interface the instance implements. Note though that each copy implements a
+attribute defined in [Text.md](Text.md#import-and-export-definitions) to indicate
+which interface the instance implements. Note though that each copy implements a
 unique version of the interface in question. For example, the following WIT:
 
 ```wit

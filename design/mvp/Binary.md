@@ -11,8 +11,8 @@ rules, but rather merge the minimal need-to-know elements of both, with just
 enough detail to create a prototype. A complete definition of the binary format
 and validation will be present in the [formal specification](../../spec/).
 
-See [Gated Features](Text.md#gated-features) for an explanation of emoji
-annotations like 🪙 and 🔧.
+See [Gated Features](Text.md#gated-features) for an explanation of emoji like
+🪙 and 🔧.
 
 
 ## Component Definitions
@@ -434,8 +434,8 @@ Notes:
   `[method]`, `[static]`, 📡 `[get]`, or 📡 `[set]` only occur on `func` imports
   or exports.
 * Validation requires that, for `plainname`s annotated with `[constructor]`,
-  `[method]`, or `[static]`, the first `label` matches the `plainname` of a
-  preceding `resource` import or export, respectively, in the same scope
+  `[method]`, or `[static]`, the resource name `label` matches the `plainname`
+  of a preceding `resource` import or export, respectively, in the same scope
   (component, component type or instance type).
 * 🏷️ Validation requires that `implements`-annotated imports or exports are
   `instance`-typed and have a `plainname` name.
