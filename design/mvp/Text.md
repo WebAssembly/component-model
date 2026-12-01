@@ -933,10 +933,9 @@ function parameter type:
   (import "fs-component" (component (type $CT)))
 )
 ```
-Similarly, `outer` aliases are necessary to define an `instance` or `component`
-type that uses a `resource` type defined or imported by the containing
-component, since `instance` and `component` types start with empty type index
-spaces:
+Similarly, `outer` aliases are necessary to define an `instance` type that uses
+a `resource` type defined or imported by the containing component, since
+`instance` and `component` types start with empty type index spaces:
 ```wat
 (component $C
   (import "r" (type $R (sub resource)))
@@ -951,21 +950,31 @@ In terms of validation, `alias` declarators inherit all the previously-mentioned
 validation rules of `alias` definitions and add the following rules:
 * `alias export` declarators may only alias the `instance` and `type` sorts
 * `alias outer` declarators may only alias the `core type` and `type` sorts
+* `alias outer` declarators that cross the boundary of a `component` *type*
+  may not alias `type` definitions that transitively refer to a `resource` type
 
+For example, in the following component, `$T2` and `$T3` can only be `outer`-
+aliased by the first `instance` type:
 ```wat
 (component $C
   (component $D)
   (type $T1 (record (field "x" u32) (field "y" u32)))
   (type $T2 (resource (rep i32)))
   (type $T3 (borrow $T2))
-  (type (component
+  (type (instance
     ;; (alias outer $C $D (component $D)) ❌ not allowed inside type
     (alias outer $C $T1 (type $T1))
     (alias outer $C $T2 (type $T2))
     (alias outer $C $T3 (type $T3))
   ))
+  (type (component
+    ;; (alias outer $C $D (component $D)) ❌ not allowed inside type
+    (alias outer $C $T1 (type $T1))
+    ;; (alias outer $C $T2 (type $T2))    ❌ resource type
+    ;; (alias outer $C $T3 (type $T3))    ❌ refers to resource type
+  ))
   (component
-    (type (component
+    (type (instance
       (alias outer $C $T1 (type $T1))
       ;; (alias outer $C $T2 (type $T2))  ❌ resource type
       ;; (alias outer $C $T3 (type $T3))  ❌ refers to resource type

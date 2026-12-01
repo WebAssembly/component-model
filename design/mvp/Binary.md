@@ -129,9 +129,10 @@ Notes:
     type, an `instance` type)
   * `i` is validated to be a valid index in the `s` index space of the target
     scope (counting outward, starting with `0` referring to the current scope)
-  * if `ct` is greater than 0 and crosses a component (as opposed to type)
-    boundary and `s` is `type`, the target type may not transitively refer to a
-    resource type.
+  * if `s` is `type` and at least one of the `ct` scopes crossed by the alias
+    (starting with the current scope and stopping before the target scope) is a
+    `component` definition or `component` type, the target type may not
+    transitively refer to a resource type.
 
 
 ## Type Definitions
