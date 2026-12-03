@@ -75,13 +75,14 @@
   )
   "transitively refers to resources")
 
-;; the rule applies to the aliased type as a whole: a component type that
-;; transitively mentions a resource may not cross a `component` boundary either
+;; the rule applies to the aliased type as a whole: an instance or function
+;; type that transitively mentions a resource may not cross a `component`
+;; boundary either
 
 (assert_invalid
   (component $C
     (type $R (resource (rep i32)))
-    (type $U (component (export "a" (type (eq $R)))))
+    (type $U (instance (export "a" (type (eq $R)))))
     (component (alias outer $C $U (type $a)))
   )
   "transitively refers to resources")
@@ -89,7 +90,7 @@
 (assert_invalid
   (component $C
     (type $R (resource (rep i32)))
-    (type $U (component (import "a" (type (eq $R)))))
+    (type $U (func (param "a" (own $R))))
     (component (alias outer $C $U (type $a)))
   )
   "transitively refers to resources")
@@ -102,18 +103,15 @@
   (alias outer 0 1 (type $b))
 )
 
-;; only a `type` boundary (component-type declarator)
+;; only an `instance` type boundary
 (component definition $C
   (type $R (resource (rep i32)))
   (type $B (borrow $R))
   (type $L (list (own $R)))
-  (type (component
+  (type (instance
     (alias outer $C $R (type $r))
     (alias outer $C $B (type $b))
     (alias outer $C $L (type $l))
-  ))
-  (type (instance
-    (alias outer $C $R (type $r))
   ))
 )
 
