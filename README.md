@@ -32,9 +32,10 @@ The current WASI Developer Preview releases are:
          emoji throughout the repo).
 * 0.3.1: adds the `map<K,V>` type (🗺️) and the `implements` and `external-id`
          attributes (🏷️).
+* 0.3.3: adds cooperative threads (🧵).
 
 Subsequent WASI Developer Preview releases will include other emoji-[gated
-features] such as cooperative threads (🧵).
+features].
 
 ## Contributing
 
