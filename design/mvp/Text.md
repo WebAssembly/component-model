@@ -19,6 +19,7 @@ and thus are not open to breaking changes before the final 1.0 release:
 * 🔀: native concurrency support with `async`, `stream` and `future`
 * 🗺️: the `map` type
 * 🏷️: `implements` and `external-id` annotations for imports/exports
+* 🧵: cooperative threading built-ins
 
 All other features are in various stages of implementation, are not enabled by
 default, may have breaking changes, and, after a suitable [WASI] SG vote, may be
@@ -27,8 +28,7 @@ shipped as part of a future WASI Developer Preview release:
 * 🪺: nested namespaces and packages in import/export names
 * 🚝: enabling more canonical ABI options on more async-related builtins
 * 🚟: using `async` with `canon lift` without `callback` (stackful lift)
-* 🧵: threading built-ins
-  * 🧵②: [shared-everything-threads]-based threading built-ins
+* 🧵②: [shared-everything-threads]-based threading built-ins
 * 🔧: fixed-length lists
 * 📝: the `error-context` type
 * 🔗: canonical interface names
