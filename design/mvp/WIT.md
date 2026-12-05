@@ -369,7 +369,7 @@ world union-my-world-b {
 🏷️ When a world being included contains plain-named imports or exports that
 reference a named interface (using the `id: use-path` syntax), the `with`
 keyword renames the plain-name label while preserving the underlying
-`(implements "I")` annotation in the encoding. For example:
+`(implements "I")` attribute in the encoding. For example:
 
 ```wit
 package local:demo;
@@ -798,6 +798,12 @@ interface foo {
       exec,
     }
 
+    // similar to `variant`, but every case must have a distinguishable type payload
+    union user-id {
+      name(string),
+      number(u32),
+    }
+
     // type aliases are allowed to primitive types and additionally here are some
     // examples of other types
     type t1 = u32;
@@ -813,7 +819,7 @@ interface foo {
 }
 ```
 
-The `record`, `variant`, `enum`, and `flags` types must all have names
+The `record`, `variant`, `enum`, `flags`, and `union` types must all have names
 associated with them. The `list`, `option`, `result`, `tuple`, and primitive
 types do not need a name and can be mentioned in any context. This restriction
 is in place to assist with code generation in all languages to leverage
@@ -1093,6 +1099,7 @@ keyword ::= 'as'
           | 'u32'
           | 'u64'
           | 'u8'
+          | 'union'
           | 'use'
           | 'variant'
           | 'with'
@@ -1261,7 +1268,7 @@ interface calc {
 }
 ```
 
-**First, add new items under an `@unstable` annotation with a `feature` specified:**
+**First, add new items under an `@unstable` attribute with a `feature` specified:**
 
 ```wit
 package examples:fgates-calc@0.1.1;
@@ -1290,7 +1297,7 @@ At this point, consumers of the WIT can enable feature `fgates-calc-minus` throu
 
 Note that, at least until subtyping is relaxed in the Component Model, if we had to *add* a new case to `calc-error`, this would be a *breaking change* and require either a new major version or adding a second, distinct `variant` definition used by new functions.
 
-**Second, when the feature is ready to be stabilized, switch to a `@since` annotation:**
+**Second, when the feature is ready to be stabilized, switch to a `@since` attribute:**
 
 ```wit
 package examples:fgates-calc@0.1.2;
@@ -1338,7 +1345,7 @@ interface calc {
 }
 ```
 
-**First: Add the `@deprecated` annotation to the relevant item in a new version**
+**First: Add the `@deprecated` attribute to the relevant item in a new version**
 
 ```wit
 package examples:fgates-deprecation@0.1.2;
@@ -1552,6 +1559,7 @@ typedef-item ::= resource-item
                | record-item
                | flags-items
                | enum-items
+               | union-item 💍
                | type-item
 
 func-item ::= id ':' func-type ';'
@@ -1743,6 +1751,38 @@ variant-cases ::= variant-case
 
 variant-case ::= id
                | id '(' ty ')'
+```
+
+### Item: `union` (variant with distinguishable payloads)
+
+💍 A `union` statement defines a new type which is equivalent to a
+`variant` where every case has a payload type and the payload types are all
+[distinguishable](Text.md#-union-types).
+
+This allows bindings for dynamically-typed languages such as JS or Python to
+represent a union as just its payload (dropping the case name).
+
+All `union` types must have at least one case specified.
+
+```wit
+resource blob;
+
+union blob-part {
+    bytes(list<u8>),
+    blob(blob),
+    text(string),
+}
+```
+
+Specifically the structure of this is:
+
+```ebnf
+union-item ::= 'union' id '{' union-cases '}'
+
+union-cases ::= union-case
+              | union-case ',' union-cases?
+
+union-case ::= id '(' ty ')'
 ```
 
 ### Item: `enum` (variant but with no payload)
@@ -2253,8 +2293,8 @@ able to be used to compile a component without additional type information.
 
 🏷️ When a world imports or exports a named interface with a custom plain name
 (using the `id: use-path` syntax), the encoding uses the `(implements "I")`
-annotation defined in [Text.md](Text.md#import-and-export-definitions) to indicate which
-interface the instance implements. Note though that each copy implements a
+attribute defined in [Text.md](Text.md#import-and-export-definitions) to indicate
+which interface the instance implements. Note though that each copy implements a
 unique version of the interface in question. For example, the following WIT:
 
 ```wit
