@@ -1452,11 +1452,11 @@ created for a task and default *cleared* for the explicit threads created by
 alive until it returns the `EXIT` code (`0`).
 
 As an example, in JavaScript, the Service Worker API's [`waitUntil`] method
-would delay returning the `EXIT` code. In 0.3.0, without cooperative threads
-(🧵), [`setInterval`] would also unfortunately delay
-returning the `EXIT` code and thus, without guest code intervention, would keep
-component instances alive until timeout limits were hit. The release of
-cooperative threads would offer a solution to this problem, but an awkward one.
+would delay returning the `EXIT` code. Before 0.3.3, without cooperative threads
+(🧵), [`setInterval`] would also unfortunately delay returning the `EXIT` code
+and thus, without guest code intervention, would keep component instances alive
+until timeout limits were hit. The release of cooperative threads in 0.3.3
+offers a solution to this problem, but an awkward one.
 Instead, the [intention](#TODO) is to add new built-in functions that would
 provide guest code more direct, dynamic control over its own keep-alive
 flags, thereby allowing the JS event loop to clear its keep-alive flag once all
