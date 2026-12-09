@@ -155,3 +155,23 @@ When a web preview 2 host has instantiated a component, before it is returned to
 1. Let |exports| be the component's exports object.
 1. If |exports| contains "wasm:js/init":
     1. Invoke ? `Call`(|exports|["wasm:js/init"]).
+
+
+## Resource casting
+
+The component model currently lacks a notion of resource subtyping, and by extension resource casting. Resource subtyping is expected to land as a dedicated feature but casting may take longer to develop due to a unique and complicated set of extra needs.
+
+At a minimum, web bindings need a way to downcast resource types, e.g. for turning `Node` into `Element` or `HTMLElement` into `HTMLImageElement`. Without resource subtyping, web bindings also need upcasts. One way of working around this is to import JS identity functions (like `v => v`) as component functions that take type A and return type B. Web preview 2 enshrines this workaround in a special namespace called `wasm:js/cast`.
+
+Functions can be imported from the `wasm:js/cast` namespace if they have a signature like the following:
+
+```
+(import "wasm:js/cast" (instance
+  (export "anything-1" (func (param "anything" (borrow A)) (result (own B)))) ;; infallible
+  (export "anything-2" (func (param "anything" (borrow A)) (result (result (own B))))) ;; fallible
+))
+```
+
+That is, the `wasm:js/cast` instance will synthesize functions for any import that has a parameter of type `(borrow A)` and a result of type `(own B)` or `(result (own B))`. The function will trap on a bad cast if the result type is just `(own B)`; it will never trap if the result type if `(result (own B))`.
+
+The resource types A and B must be defined by and imported from the host. The `wasm:js/cast` instance will not provide any functions that use other resource types.
