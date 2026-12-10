@@ -161,7 +161,7 @@ When a web preview 2 host has instantiated a component, before it is returned to
 
 The component model currently lacks a notion of resource subtyping, and by extension resource casting. Resource subtyping is expected to land as a dedicated feature but casting may take longer to develop due to a unique and complicated set of extra needs.
 
-At a minimum, web bindings need a way to downcast resource types, e.g. for turning `Node` into `Element` or `HTMLElement` into `HTMLImageElement`. Without resource subtyping, web bindings also need upcasts. One way of working around this is to import JS identity functions (like `v => v`) as component functions that take type A and return type B. Web preview 2 enshrines this workaround in a special namespace called `wasm:js/cast`.
+At a minimum, web bindings need a way to downcast resource types, e.g. for turning `Node` into `Element` or `HTMLElement` into `HTMLImageElement`. Without resource subtyping, web bindings also need upcasts. One way of working around this is to import JS identity functions (like `v => v`) as component functions with signatures like `(func (param "v" (borrow $A)) (return (own $B)))`—this sends the value through `ToComponentValue` and invokes a brand check against type B, effectively performing a cast. Web preview 2 enshrines this workaround in a special namespace called `wasm:js/cast`.
 
 Functions can be imported from the `wasm:js/cast` namespace if they have a signature like the following:
 
