@@ -1035,7 +1035,7 @@ To `resolve a builtin specifier` given a String |specifier| and a set of Strings
 
 The normal [`read the imports object`](#read-the-imports-object) rules are designed so that JS classes can be imported by just providing the constructor object. `wasm:js/global/*` provides a fine-grained way to get access to globally exposed constructors and other functions. This reduces the amount of glue code needed in the common case.
 
-`wasm:js/global` resolves to the `globalThis` of the [component realm](#types-and-values), and nested paths resolve to a chain of property accessors off of the global (e.g. `wasm:js/global/console` is `globalThis.console`).
+`wasm:js/global` resolves to the `globalThis` of the [component realm](#types-and-values), and nested paths resolve to a chain of property accessors off of the global (e.g. `wasm:js/global/console` is `globalThis.console`). Note that the form `wasm:js/global/*` is not a valid component model interface name, and can therefore only be reached by `external-id`.
 
 To `resolve a js global builtin` with String |name|:
 1. Let |result| be the component realm's `globalThis`.
@@ -1202,6 +1202,32 @@ To `create a component error` for an optional component value |e| and component 
 1. Else:
     1. Let |payload| be `ToJSValue`(|e|, |errorType|).
 1. Return a new `ComponentError` whose `data` is |payload| and whose `message` is implementation-defined.
+
+## `external-id`
+
+`external-id` attributes can be used to modify how imports are looked up (when not explicitly provided) and how exports are named:
+
+- **Top-level imports:** If imports are not explicitly provided, an external-id of the form `wasm:js/global/...` can be used to look up an import from `globalThis` (if the [`js/global` builtin](#builtin-imports) is enabled).
+- **Items of imported instances (at any depth):** An external-id can be used to modify the name by which the item is looked up from the host JS object. This applies to all instances imported from the JS host (including nested ones).
+- **Exports (at any depth):** An external-id can be used to modify the name of the item in its exports object.
+
+For example:
+
+```
+(component
+    (import "console-log" (external-id "wasm:js/global/console/log") (func (param "x" string)))
+    (import "wasm:js/global" (instance
+        (export "weird-func" (external-id "_some_custom_func_on_the_global") (func))
+    ))
+    ;; ...
+    (export "f" (external-id "wEiRd_cAsInG") (func $my-func))
+)
+```
+
+All `external-id` behaviors are handled by `JSName`. `external-id` attributes have no effect on component validation.
+
+TODO: Do we want to be able to use symbols, e.g. `Symbol.iterator`?
+TODO: How can external-id express ESM import attributes?
 
 ## WebAssembly ESM-integration
 
