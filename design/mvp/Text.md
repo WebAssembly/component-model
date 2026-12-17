@@ -1517,7 +1517,7 @@ Again, see the [concurrency explainer] for more details.
 to managed objects, rather than a linear memory-based ABI that uses pointers. It
 cannot be combined with the `memory` option (and therefore, not with `realloc`
 either). `list`s become `array`s, `record`s with too many flat values and
-`variant`s with payloads become `struct`s, and resource handles and
+`variant`s become `struct`s, `enum`s become integers, and resource handles and
 `error-context`s become `(ref extern)`s.
 
 Based on this description of the AST, the [Canonical ABI explainer] gives a

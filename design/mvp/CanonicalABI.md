@@ -1989,6 +1989,19 @@ The specialized value types `string` and `flags` are missing from this list
 because they are given specialized canonical ABI representations distinct from
 their respective expansions.
 
+With 🛸 `gc`, we special-case `enum`s, rather than despecializing them, so that
+they lower them to integers (like in the linear-memory ABI) rather than into GC
+`struct`s (like the payload-free `variant`s that `despecialize(enum)` produces
+are lowered into). Therefore, when any of our following definitions consult the
+`gc` option, they call `abi_despecialize` rather than plain `despecialize`,
+which leaves `enum`s unexpanded when `gc` is set:
+```python
+def abi_despecialize(cx, t):
+  if cx.opts.gc and isinstance(t, EnumType):
+    return t
+  return despecialize(t)
+```
+
 
 ## Type Predicates
 
@@ -2261,7 +2274,7 @@ type in the GC heap (e.g. into a standalone GC object, a `struct` field, or an
 `array` element).
 ```python
 def gc_storage_type(cx, t):
-  match despecialize(t):
+  match abi_despecialize(cx, t):
     case BoolType() | S8Type() | U8Type()   : return 'i8'
     case S16Type() | U16Type()              : return 'i16'
     case S32Type() | U32Type() | CharType() : return 'i32'
@@ -2271,7 +2284,8 @@ def gc_storage_type(cx, t):
     case StringType()                       : return CoreRefType(gc_string_type(cx))
     case ListType(t, l)                     : return CoreRefType(gc_list_type(cx, t))
     case RecordType(fields)                 : return CoreRefType(gc_record_type(cx, fields))
-    case VariantType(cases)                 : return gc_variant_type(cx, cases)
+    case EnumType(labels)                   : return gc_storage_type(cx, discriminant_type(labels))
+    case VariantType(cases)                 : return CoreRefType(gc_variant_base_type(cx, cases))
     case FlagsType(labels)                  : return gc_packed_int_type(elem_size_flags(labels))
     case BorrowType()                       : return gc_borrow_type(cx, t)
     case StreamType() | FutureType()        : return 'i32'
@@ -2290,6 +2304,9 @@ def gc_packed_int_type(nbytes):
     case 4: return 'i32'
     case 8: return 'i64'
 ```
+
+`enum`s are lowered to the smallest integer that can assign a unique number to
+each `case`.
 
 Other than the types for `variant`s, every `struct` and `array` type in the GC
 ABI is `final`, has no declared supertype, has non-`mut` (immutable) fields or
@@ -2328,26 +2345,15 @@ def gc_record_type(cx, fields):
   return gc_final_type(CoreStructType(tuple(CoreFieldType(gc_storage_type(cx, f.t)) for f in fields)))
 ```
 
-`variant`s where none of the `case`s have a payload are lowered to the smallest
-integer that can assign a unique number to each `case`.
+`variant`s are lowered into a `rec` group containing a non-`final` base
+`struct` with one discriminant field, and each `case` is a `struct` that is
+`final`, declares the base as its supertype, and appends the lowered payload as
+a new, non-`mut` field (if the `case` has a payload).
 
-`variant`s with at least one `case` with a payload are lowered into a `rec`
-group containing a non-`final` base `struct` with one discriminant field, and
-each `case` is a `struct` that is `final`, declares the base as its supertype,
-and appends the lowered payload as a new, non-`mut` field (if any payload is
-present). The discriminant field enables $O(1)$ exhaustive matching on the
-`case`s -- without it, exhaustive matching would be an $O(n)$ chain of
-`br_on_cast`s or `ref.test`s.
+> Non-normative note: The discriminant field enables $O(1)$ exhaustive matching
+> on the `case`s. If it was not present, exhaustive matching would need to be an
+> $O(n)$ chain of `br_on_cast`s or `ref.test`s.
 ```python
-def gc_variant_type(cx, cases):
-  if has_payload(cases):
-    return CoreRefType(gc_variant_base_type(cx, cases))
-  else:
-    return gc_storage_type(cx, discriminant_type(cases))
-
-def has_payload(cases):
-  return any(c.t is not None for c in cases)
-
 def gc_variant_rec_type(cx, cases):
   discriminant = CoreFieldType(gc_storage_type(cx, discriminant_type(cases)))
   base = CoreSubType(False, (), CoreStructType((discriminant,)))
@@ -3266,7 +3272,7 @@ Presenting the definition of `flatten_type` piecewise, we start with the
 top-level case analysis:
 ```python
 def flatten_type(cx, t):
-  match despecialize(t):
+  match abi_despecialize(cx, t):
     case BoolType()                       : return ['i32']
     case U8Type() | U16Type() | U32Type() : return ['i32']
     case S8Type() | S16Type() | S32Type() : return ['i32']
@@ -3278,6 +3284,7 @@ def flatten_type(cx, t):
     case ErrorContextType()               : return [handle_type(cx)]
     case ListType(t, l)                   : return flatten_list(cx, t, l)
     case RecordType(fields)               : return flatten_record(cx, fields)
+    case EnumType(labels)                 : return ['i32']
     case VariantType(cases)               : return flatten_variant(cx, cases)
     case FlagsType(labels)                : return ['i32']
     case OwnType()                        : return [handle_type(cx)]
@@ -3326,14 +3333,13 @@ case, all flattened variants are passed with the same static set of core types,
 which may involve, e.g., reinterpreting an `f32` as an `i32` or zero-extending
 an `i32` into an `i64`.
 
-With 🛸 `gc`, a `variant` where none of the `case`s have a payload is flattened
-identically to the linear-memory ABI. However, when any `case` has a payload,
-then the `variant` is lowered with the same approach as when it is lowered to a
-GC heap storage type: a base `struct` type with a discriminant field that is
-subtyped for each `case`, which adds a field for the payload, when present.
+With 🛸 `gc`, a `variant` is lowered with the same approach as when it is
+lowered to a GC heap storage type: a base `struct` type with a discriminant
+field that is subtyped for each `case`, which adds a field for the payload, when
+present.
 ```python
 def flatten_variant(cx, cases):
-  if cx.opts.gc and has_payload(cases):
+  if cx.opts.gc:
     return [CoreRefType(gc_variant_base_type(cx, cases))]
   else:
     flat = []
@@ -3396,7 +3402,7 @@ single high-level value of type `t`. Presenting the definition of `lift_flat`
 piecewise, we start with the top-level case analysis:
 ```python
 def lift_flat(cx, vi, t):
-  match despecialize(t):
+  match abi_despecialize(cx, t):
     case BoolType()         : return convert_int_to_bool(vi.next('i32'))
     case U8Type()           : return lift_flat_unsigned(vi, 32, 8)
     case U16Type()          : return lift_flat_unsigned(vi, 32, 16)
@@ -3413,6 +3419,7 @@ def lift_flat(cx, vi, t):
     case ErrorContextType() : return lift_error_context(cx, lift_flat_handle(cx, vi))
     case ListType(t, l)     : return lift_flat_list(cx, vi, t, l)
     case RecordType(fields) : return lift_flat_record(cx, vi, fields)
+    case EnumType(labels)   : return lift_gc_enum(vi.next('i32'), labels)
     case VariantType(cases) : return lift_flat_variant(cx, vi, cases)
     case FlagsType(labels)  : return lift_flat_flags(vi, labels)
     case OwnType()          : return lift_own(cx, lift_flat_handle(cx, vi), t)
@@ -3554,7 +3561,7 @@ reinterprets between the different types appropriately and also wraps
 `i64` values to 32-bit when needed:
 ```python
 def lift_flat_variant(cx, vi, cases):
-  if cx.opts.gc and has_payload(cases):
+  if cx.opts.gc:
     return lift_gc_variant(cx, vi.next(CoreRefType(gc_variant_base_type(cx, cases))), cases)
   else:
     flat_types = flatten_variant(cx, cases)
@@ -3585,29 +3592,27 @@ def wrap_i64_to_i32(i):
   return i % (1 << 32)
 ```
 
-When lifting 🛸 `gc` variants, if the `variant`'s `case`s all do not have any
-payload, then the value is a discriminant integer, which is checked for validity
-(trapping if invalid) and the payload-free `case` is returned. When at least one
-of the `case`s has a payload, then the value is a `(ref $base)`. The
-`case_index` discriminant is read via `struct.get` and checked for validity
-(trapping if invalid). Then it is checked that the given `(ref $base)` is an
-instance of the `case_index`th `case`'s `struct` lowering (which is a subtype of
-`$base`) with `ref.test`, and a trap is raised if it is not. Then the `case` is
-lifted, along with its payload (if present), which is read via `struct.get` on
-the downcasted reference.
+When lifting 🛸 `gc` variants, the value is a `(ref $base)`. The `case_index`
+discriminant is read via `struct.get` and checked for validity (trapping if
+invalid). Then it is checked that the given `(ref $base)` is an instance of the
+`case_index`th `case`'s `struct` lowering (which is a subtype of `$base`) with
+`ref.test`, and a trap is raised if it is not. Then the `case` is lifted, along
+with its payload (if present), which is read via `struct.get` on the downcasted
+reference. 🛸 `gc` `enum`s are instead lifted from their integer `case` index,
+which is checked for validity (trapping if invalid).
 ```python
 def lift_gc_variant(cx, v, cases):
-  if has_payload(cases):
-    case_index = struct_get(v, 0)
-    trap_if(case_index >= len(cases))
-    trap_if(not ref_test(v, CoreRefType(gc_variant_case_type(cx, cases, case_index))))
-    c = cases[case_index]
-    if c.t is None:
-      return { c.label: None }
-    return { c.label: lift_gc_value(cx, struct_get(v, 1), c.t) }
-  else:
-    trap_if(v >= len(cases))
-    return { cases[v].label: None }
+  case_index = struct_get(v, 0)
+  trap_if(case_index >= len(cases))
+  trap_if(not ref_test(v, CoreRefType(gc_variant_case_type(cx, cases, case_index))))
+  c = cases[case_index]
+  if c.t is None:
+    return { c.label: None }
+  return { c.label: lift_gc_value(cx, struct_get(v, 1), c.t) }
+
+def lift_gc_enum(i, labels):
+  trap_if(i >= len(labels))
+  return { labels[i]: None }
 ```
 
 Finally, flags are lifted by lifting to a record the same way as when loading
@@ -3670,7 +3675,7 @@ be sign-extended via `lift_signed`.
 > reference implementation's goal is clarity not optimization.
 ```python
 def lift_gc_value(cx, v, t):
-  match despecialize(t):
+  match abi_despecialize(cx, t):
     case BoolType()         : return convert_int_to_bool(v)
     case U8Type()           : return v
     case S8Type()           : return lift_signed(v, 8)
@@ -3686,6 +3691,7 @@ def lift_gc_value(cx, v, t):
     case StringType()       : return lift_gc_string(cx, v)
     case ListType(t, l)     : return lift_gc_list(cx, v, t, l)
     case RecordType(fields) : return lift_gc_record(cx, v, fields)
+    case EnumType(labels)   : return lift_gc_enum(v, labels)
     case VariantType(cases) : return lift_gc_variant(cx, v, cases)
     case FlagsType(labels)  : return unpack_flags_from_int(v, labels)
     case BorrowType()       : return lift_borrow(cx, unbox_handle(cx.inst, v), t)
@@ -3712,7 +3718,7 @@ The `lower_flat` function defines how to convert a value `v` of a given type
 piecewise, we start with the top-level case analysis:
 ```python
 def lower_flat(cx, v, t):
-  match despecialize(t):
+  match abi_despecialize(cx, t):
     case BoolType()         : return [int(v)]
     case U8Type()           : return [v]
     case U16Type()          : return [v]
@@ -3729,6 +3735,7 @@ def lower_flat(cx, v, t):
     case ErrorContextType() : return [lower_flat_handle(cx, lower_error_context(cx, v))]
     case ListType(t, l)     : return lower_flat_list(cx, v, t, l)
     case RecordType(fields) : return lower_flat_record(cx, v, fields)
+    case EnumType(labels)   : return [lower_gc_enum(v, labels)]
     case VariantType(cases) : return lower_flat_variant(cx, v, cases)
     case FlagsType(labels)  : return lower_flat_flags(v, labels)
     case OwnType()          : return lower_flat_own(cx, v, t)
@@ -3827,7 +3834,7 @@ Variants are also lowered recursively. Symmetric to `lift_flat_variant` above,
 manually coercing the otherwise-incompatible type pairings allowed by `join`:
 ```python
 def lower_flat_variant(cx, v, cases):
-  if cx.opts.gc and has_payload(cases):
+  if cx.opts.gc:
     return [lower_gc_variant(cx, v, cases)]
   else:
     case_index, case_value = match_case(v, cases)
@@ -3851,21 +3858,21 @@ def lower_flat_variant(cx, v, cases):
     return [case_index] + payload
 ```
 
-With 🛸 `gc`, `variant`s where at least one `case` has a payload are lowered
-into a new `struct` of that `case`'s `struct` type lowering and with its first
-field set to its `case`-index discriminant. `variant`s where no `case` has a
-payload are lowered into their `case`-index discriminant integer directly.
+With 🛸 `gc`, `variant`s are lowered into a new `struct` of that `case`'s
+`struct` type lowering and with its first field set to its `case`-index
+discriminant. `enum`s are lowered into their `case`-index integer directly.
 ```python
 def lower_gc_variant(cx, v, cases):
   case_index, case_value = match_case(v, cases)
-  if has_payload(cases):
-    fields = [case_index]
-    c = cases[case_index]
-    if c.t is not None:
-      fields.append(lower_gc_value(cx, case_value, c.t))
-    return struct_new(gc_variant_case_type(cx, cases, case_index), fields)
-  else:
-    return case_index
+  fields = [case_index]
+  c = cases[case_index]
+  if c.t is not None:
+    fields.append(lower_gc_value(cx, case_value, c.t))
+  return struct_new(gc_variant_case_type(cx, cases, case_index), fields)
+
+def lower_gc_enum(v, labels):
+  [label] = v.keys()
+  return labels.index(label)
 ```
 
 Flags are lowered by packing the flags into an `i32` bitvector.
@@ -3913,7 +3920,7 @@ two's-complement core value representation at their type's width by
 `lower_signed`.
 ```python
 def lower_gc_value(cx, v, t):
-  match despecialize(t):
+  match abi_despecialize(cx, t):
     case BoolType()         : return int(v)
     case U8Type()           : return v
     case S8Type()           : return lower_signed(v, 8)
@@ -3929,6 +3936,7 @@ def lower_gc_value(cx, v, t):
     case StringType()       : return lower_gc_string(cx, v)
     case ListType(t, l)     : return lower_gc_list(cx, v, t, l)
     case RecordType(fields) : return lower_gc_record(cx, v, fields)
+    case EnumType(labels)   : return lower_gc_enum(v, labels)
     case VariantType(cases) : return lower_gc_variant(cx, v, cases)
     case FlagsType(labels)  : return pack_flags_into_int(v, labels)
     case BorrowType()       : return lower_gc_borrow(cx, v, t)

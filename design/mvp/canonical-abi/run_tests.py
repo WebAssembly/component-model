@@ -3262,7 +3262,7 @@ def test_gc_flatten():
   lines_t = gc_array_t(CoreRefType(line_t))
   assert(flat(FuncType([ListType(line)], [])) == CoreFuncType([CoreRefType(lines_t)], []))
 
-  # Variants without payloads are integers.
+  # Enums are i32 when flat but the smallest packed integer in storage.
   color = EnumType(['red', 'green', 'blue'])
   got = flat(FuncType([color, ListType(color)], []))
   assert(got == CoreFuncType(['i32', CoreRefType(gc_array_t('i8'))], []))
@@ -3281,13 +3281,27 @@ def test_gc_flatten():
     assert(CoreDefType(rec, i).matches(CoreDefType(rec, 0)))
     assert(not CoreDefType(rec, 0).matches(CoreDefType(rec, i)))
 
-  # Options and results desugar to variants.
+  # Variants without payloads are lowered the same way, unlike enums.
+  shape = VariantType([CaseType('circle', None), CaseType('square', None)])
+  rec = CoreRecType((
+    CoreSubType(False, (), CoreStructType((disc,))),
+    CoreSubType(True, (CoreRecIdx(0),), CoreStructType((disc,))),
+    CoreSubType(True, (CoreRecIdx(0),), CoreStructType((disc,)))))
+  assert(flat(FuncType([shape], [])) == CoreFuncType([CoreRefType(CoreDefType(rec, 0))], []))
+  assert(flat(FuncType([ListType(shape)], [])) == CoreFuncType([CoreRefType(gc_array_t(CoreRefType(CoreDefType(rec, 0))))], []))
+
+  # Options and results desugar to variants, even without payloads.
   tri_bool = OptionType(BoolType())
   rec = CoreRecType((
     CoreSubType(False, (), CoreStructType((disc,))),
     CoreSubType(True, (CoreRecIdx(0),), CoreStructType((disc,))),
     CoreSubType(True, (CoreRecIdx(0),), CoreStructType((disc, CoreFieldType('i8'))))))
   assert(flat(FuncType([tri_bool], [])) == CoreFuncType([CoreRefType(CoreDefType(rec, 0))], []))
+  rec = CoreRecType((
+    CoreSubType(False, (), CoreStructType((disc,))),
+    CoreSubType(True, (CoreRecIdx(0),), CoreStructType((disc,))),
+    CoreSubType(True, (CoreRecIdx(0),), CoreStructType((disc,)))))
+  assert(flat(FuncType([ResultType(None, None)], [])) == CoreFuncType([CoreRefType(CoreDefType(rec, 0))], []))
 
   # Flags are i32 when flat but the smallest packed integer in storage.
   flags = FlagsType([f'f{i}' for i in range(9)])
@@ -3380,6 +3394,9 @@ def test_gc_values():
      [mk_tup(-2**31, -2**63, 2**64-1, -0.5, '\u00e9'), mk_tup(7, 8, 9, 1.0, 'a')]),
     (EnumType(['a', 'b', 'c']), {'c': None}),
     (ListType(EnumType(['a', 'b', 'c'])), [{'c': None}, {'a': None}]),
+    (VariantType([CaseType('a', None), CaseType('b', None)]), {'b': None}),
+    (ListType(VariantType([CaseType('a', None), CaseType('b', None)])), [{'b': None}, {'a': None}]),
+    (ResultType(None, None), {'error': None}),
     (FlagsType(['a', 'b']), {'a': False, 'b': True}),
     (ListType(FlagsType([str(i) for i in range(9)])), [{str(i): i % 2 == 0 for i in range(9)}]),
     (animal, {'cat': 42}),
@@ -3520,6 +3537,10 @@ def test_gc_lift_traps():
   expect_trap(animal, struct_new(CoreDefType(rec, 1), [1, 7]))
   expect_trap(animal, struct_new(CoreDefType(rec, 3), [3]))
   expect_trap(animal, struct_new(CoreDefType(rec, 3), [0]))
+  shape = VariantType([CaseType('circle', None), CaseType('square', None)])
+  rec = gc_variant_rec_type(cx, shape.cases)
+  expect_trap(shape, struct_new(CoreDefType(rec, 1), [1]))
+  expect_trap(shape, struct_new(CoreDefType(rec, 2), [2]))
 
   # Fixed-length lists must have the right length.
   t = ListType(U8Type(), 3)
