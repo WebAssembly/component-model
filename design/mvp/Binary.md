@@ -266,7 +266,9 @@ Notes:
 * Validation of `stream` rejects `(stream char)` as a temporary
   [TODO](Concurrency.md#TODO).
 * Validation of `resourcetype` requires the destructor (if present) to have
-  type `[i32] -> []`.
+  type `[t] -> []`, where `t` is the representation type.
+* Validation of `resourcetype` requires the representation type to be `i32`,
+  `i64` (🐘) or `(ref any)` (🛸).
 * In addition to the validation rules for `alias` *definitions* mentioned above,
   validation of `alias` *declarators* also requires:
   * `export` aliases only alias the `instance` and `type` sorts
@@ -356,6 +358,12 @@ canon    ::= 0x00 0x00 f:<core:funcidx> opts:<opts> ft:<typeidx> => (canon lift 
            | 0x40 sh?:<sh?> ft:<core:typeidx>                    => (canon thread.spawn-ref sh? ft (core func)) 🧵②
            | 0x41 sh?:<sh?> ft:<core:typeidx> t:<core:tableidx>  => (canon thread.spawn-indirect sh? ft t (core func)) 🧵②
            | 0x42 sh?:<sh?>                                      => (canon thread.available-parallelism sh? (core func)) 🧵②
+           | 0x43 dst:<core:typeidx> src:<core:typeidx>          => (canon array.new-array dst src (core func)) 🛸
+           | 0x44 dst:<core:typeidx> src:<core:memoryidx>        => (canon array.new-memory dst src (core func)) 🛸
+           | 0x45 dst:<core:typeidx> src:<core:tableidx>         => (canon array.new-table dst src (core func)) 🛸
+           | 0x46                                                => (canon waitable-set.wait gc (core func)) 🛸
+           | 0x47                                                => (canon waitable-set.poll gc (core func)) 🛸
+           | 0x48 opts:<opts> c:<canon>                          => add-opts(opts, c) 🛸
 async?   ::= 0x00                                                =>
            | 0x01                                                => async
 sh?      ::= 0x00                                                =>
@@ -369,15 +377,27 @@ canonopt ::= 0x00                                                => string-encod
            | 0x05 f:<core:funcidx>                               => (post-return f)
            | 0x06                                                => async 🔀
            | 0x07 f:<core:funcidx>                               => (callback f) 🔀
+           | 0x08                                                => gc 🛸
 ```
 Notes:
 * The second `0x00` byte in `canon` stands for the `func` sort and thus the
   `0x00 <u32>` pair standards for a `func` `sortidx` or `core:sortidx`.
 * Validation prevents duplicate or conflicting `canonopt`.
+  * 🛸 Validation rejects using both `gc` and `memory` (and thus `realloc`) in
+    the same `opts`, for example.
 * When there is no `string-encoding` present, the default value is `utf8`.
   For all other values, the default value is "none".
 * Validation of the individual canonical definitions is described in
   [`CanonicalABI.md`](CanonicalABI.md#canonical-definitions).
+* 🛸 The `0x48` prefix adds `opts` to a canonical definition `c` whose binary
+  encoding does not otherwise contain `<opts>`: `add-opts(opts, c)` is `c` with
+  `opts` inserted after its type immediates (e.g., `0x48 0x01 0x08 0x02 rt`
+  decodes to `(canon resource.new rt gc (core func))`). Validation requires `c`
+  to be `resource.new`, `resource.drop`, `resource.rep` or `error-context.drop`
+  and `opts` to contain exactly `gc`.
+* 🛸 `waitable-set.wait` and `waitable-set.poll` encode their `memory` immediate
+  directly rather than via `<opts>`, so their `gc` variants use dedicated
+  opcodes instead of the `0x48` prefix.
 
 
 ## 🪙 Start Definitions

@@ -645,31 +645,31 @@ def test_handles():
     h1 = args[0]
     h2 = args[1]
     h3 = args[2]
-    assert((canon_resource_rep(rt, h1))[0] == 42)
-    assert((canon_resource_rep(rt, h2))[0] == 43)
-    assert((canon_resource_rep(rt, h3))[0] == 44)
+    assert((canon_resource_rep(rt, mk_opts(), h1))[0] == 42)
+    assert((canon_resource_rep(rt, mk_opts(), h2))[0] == 43)
+    assert((canon_resource_rep(rt, mk_opts(), h3))[0] == 44)
 
     results = store.lower(host_func_inst, host_ft, opts, inst)([h1, h3])
     assert(len(results) == 1)
     assert(results[0] == 4)
     h4 = results[0]
-    assert((canon_resource_rep(rt, h4))[0] == 45)
+    assert((canon_resource_rep(rt, mk_opts(), h4))[0] == 45)
 
     dtor_value = None
-    [] = canon_resource_drop(rt, h1)
+    [] = canon_resource_drop(rt, mk_opts(), h1)
     assert(dtor_value == 42)
     assert(len(inst.handles.array) == 5)
     assert(inst.handles.array[h1] is None)
     assert(len(inst.handles.free) == 1)
 
-    h = (canon_resource_new(rt, 46))[0]
+    h = (canon_resource_new(rt, mk_opts(), 46))[0]
     assert(h == h1)
     assert(len(inst.handles.array) == 5)
     assert(inst.handles.array[h] is not None)
     assert(len(inst.handles.free) == 0)
 
     dtor_value = None
-    [] = canon_resource_drop(rt, h3)
+    [] = canon_resource_drop(rt, mk_opts(), h3)
     assert(dtor_value is None)
     assert(len(inst.handles.array) == 5)
     assert(inst.handles.array[h3] is None)
@@ -755,7 +755,7 @@ def test_i64_borrows():
     assert(other_heap.memory[ptr+12] == 8)
     for h,rep in zip([h0, h1, h2], reps):
       assert(other_inst.handles.get(h).rep_val == rep)
-      [] = canon_resource_drop(rt, h)
+      [] = canon_resource_drop(rt, mk_opts(), h)
     return []
   lift_and_run(other_opts, other_inst, ft, core_other, on_start, lambda _: ())
 
@@ -831,21 +831,21 @@ def test_async_to_async():
     fut1_1.set()
 
     [waitretp] = consumer_heap.realloc([0, 0, 8, 4])
-    [event] = canon_waitable_set_wait(MemInst(consumer_heap.memory, 'i32'), seti, waitretp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_heap.memory, 'i32')), seti, waitretp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_heap.memory[waitretp] == subi1)
     assert(consumer_heap.memory[waitretp+4] == Subtask.State.RETURNED)
     [] = canon_subtask_drop(subi1)
     fut1_2.set()
 
-    [event] = canon_waitable_set_wait(MemInst(consumer_heap.memory, 'i32'), seti, waitretp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_heap.memory, 'i32')), seti, waitretp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_heap.memory[waitretp] == subi2)
     assert(consumer_heap.memory[waitretp+4] == Subtask.State.STARTED)
     assert(consumer_heap.memory[retp] == 13)
     fut2.set()
 
-    [event] = canon_waitable_set_wait(MemInst(consumer_heap.memory, 'i32'), seti, waitretp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_heap.memory, 'i32')), seti, waitretp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_heap.memory[waitretp] == subi2)
     assert(consumer_heap.memory[waitretp+4] == Subtask.State.RETURNED)
@@ -1066,7 +1066,7 @@ def test_callback_interleaving():
     assert(ret == CopyResult.COMPLETED)
 
     retp = 0
-    [event] = canon_waitable_set_wait(MemInst(consumer_mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_mem, 'i32')), seti, retp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_mem[retp+0] == subi2)
     assert(consumer_mem[retp+4] == Subtask.State.STARTED)
@@ -1077,14 +1077,14 @@ def test_callback_interleaving():
     for i in range(10):
       canon_thread_yield()
       retp = 0
-      [ret] = canon_waitable_set_poll(MemInst(consumer_mem, 'i32'), seti, retp)
+      [ret] = canon_waitable_set_poll(mk_opts(MemInst(consumer_mem, 'i32')), seti, retp)
       assert(ret == EventCode.NONE)
 
     [ret] = canon_future_write(FutureType(None), consumer_opts, wfut21, 0xdeadbeef)
     assert(ret == CopyResult.COMPLETED)
 
     retp = 0
-    [event] = canon_waitable_set_wait(MemInst(consumer_mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_mem, 'i32')), seti, retp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_mem[retp+0] == subi1)
     assert(consumer_mem[retp+4] == Subtask.State.RETURNED)
@@ -1097,14 +1097,14 @@ def test_callback_interleaving():
     for i in range(10):
       canon_thread_yield()
       retp = 0
-      [ret] = canon_waitable_set_poll(MemInst(consumer_mem, 'i32'), seti, retp)
+      [ret] = canon_waitable_set_poll(mk_opts(MemInst(consumer_mem, 'i32')), seti, retp)
       assert(ret == EventCode.NONE)
 
     [ret] = canon_future_write(FutureType(None), consumer_opts, wfut13, 0xdeadbeef)
     assert(ret == CopyResult.COMPLETED)
 
     retp = 0
-    [event] = canon_waitable_set_wait(MemInst(consumer_mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_mem, 'i32')), seti, retp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_mem[retp+0] == subi2)
     assert(consumer_mem[retp+4] == Subtask.State.RETURNED)
@@ -1121,7 +1121,7 @@ def test_callback_interleaving():
     assert(ret == CopyResult.COMPLETED)
 
     retp = 0
-    [event] = canon_waitable_set_wait(MemInst(consumer_mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_mem, 'i32')), seti, retp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_mem[retp+0] == subi3)
     assert(consumer_mem[retp+4] == Subtask.State.RETURNED)
@@ -1179,7 +1179,7 @@ def test_sync_ignores_backpressure():
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(subi, seti)
     retp3 = 12
-    [event] = canon_waitable_set_wait(MemInst(caller_mem, 'i32'), seti, retp3)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(caller_mem, 'i32')), seti, retp3)
     assert(event == EventCode.SUBTASK)
     assert(caller_mem[retp3+0] == subi)
     assert(caller_mem[retp3+4] == Subtask.State.RETURNED)
@@ -1245,7 +1245,7 @@ def test_async_to_sync():
     while remain:
       canon_thread_yield()
       retp = 8
-      [event] = canon_waitable_set_poll(MemInst(consumer_heap.memory, 'i32'), seti, retp)
+      [event] = canon_waitable_set_poll(mk_opts(MemInst(consumer_heap.memory, 'i32')), seti, retp)
       if event == EventCode.NONE:
         continue
       assert(event == EventCode.SUBTASK)
@@ -1330,7 +1330,7 @@ def test_async_backpressure():
     remain = [subi1, subi2]
     while remain:
       retp = 8
-      [event] = canon_waitable_set_wait(MemInst(consumer_heap.memory, 'i32'), seti, retp)
+      [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_heap.memory, 'i32')), seti, retp)
       assert(event == EventCode.SUBTASK)
       assert(consumer_heap.memory[retp+4] == Subtask.State.RETURNED)
       subi = consumer_heap.memory[retp]
@@ -1396,14 +1396,14 @@ def test_sync_using_wait():
     fut1.set()
 
     [retp] = consumer_heap.realloc([0,0,8,4])
-    [event] = canon_waitable_set_wait(MemInst(consumer_heap.memory, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_heap.memory, 'i32')), seti, retp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_heap.memory[retp] == subi1)
     assert(consumer_heap.memory[retp+4] == Subtask.State.RETURNED)
 
     fut2.set()
 
-    [event] = canon_waitable_set_wait(MemInst(consumer_heap.memory, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_heap.memory, 'i32')), seti, retp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_heap.memory[retp] == subi2)
     assert(consumer_heap.memory[retp+4] == Subtask.State.RETURNED)
@@ -1697,7 +1697,7 @@ def test_async_stream_ops():
     retp = 16
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(rsi1, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp) ##
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp) ##
     assert(event == EventCode.STREAM_READ)
     assert(mem[retp+0] == rsi1)
     result,n = unpack_result(mem[retp+4])
@@ -1713,7 +1713,7 @@ def test_async_stream_ops():
     assert(ret == definitions.BLOCKED)
     host_reader.set_remain(100)
     [] = canon_waitable_join(wsi3, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_WRITE)
     assert(mem[retp+0] == wsi3)
     result,n = unpack_result(mem[retp+4])
@@ -1725,7 +1725,7 @@ def test_async_stream_ops():
     assert(ret == definitions.BLOCKED)
     host_reader2.set_remain(100)
     [] = canon_waitable_join(wsi2, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_WRITE)
     assert(mem[retp+0] == wsi2)
     result,n = unpack_result(mem[retp+4])
@@ -1744,7 +1744,7 @@ def test_async_stream_ops():
     [ret] = canon_stream_read(StreamType(U8Type()), opts, rsi4, 0, 4)
     assert(ret == definitions.BLOCKED)
     [] = canon_waitable_join(rsi4, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_READ)
     assert(mem[retp+0] == rsi4)
     [] = canon_waitable_join(rsi4, 0)
@@ -1848,7 +1848,7 @@ def test_forward():
     assert(mem[8:12] == b'\x05\x06\x07\x08')
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(rsi2, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, 16)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, 16)
     assert(event == EventCode.STREAM_READ)
     assert(mem[16] == rsi2)
     result,n = unpack_result(mem[20])
@@ -1971,7 +1971,7 @@ def test_host_partial_reads_writes():
 
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(rsi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_READ)
     assert(mem[retp+0] == rsi)
     result,n = unpack_result(mem[retp+4])
@@ -1992,7 +1992,7 @@ def test_host_partial_reads_writes():
     assert(ret == definitions.BLOCKED)
     host_reader.set_remain(4)
     [] = canon_waitable_join(wsi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_WRITE)
     assert(mem[retp+0] == wsi)
     result,n = unpack_result(mem[retp+4])
@@ -2053,7 +2053,7 @@ def test_wasm_to_wasm_stream():
     retp = 16
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(wsi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem1, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem1, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_WRITE)
     assert(mem1[retp+0] == wsi)
     result,n = unpack_result(mem1[retp+4])
@@ -2064,7 +2064,7 @@ def test_wasm_to_wasm_stream():
 
     fut4.set()
 
-    [event] = canon_waitable_set_wait(MemInst(mem1, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem1, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_WRITE)
     assert(mem1[retp+0] == wsi)
     assert(mem1[retp+4] == 0)
@@ -2075,7 +2075,7 @@ def test_wasm_to_wasm_stream():
     [errctxi] = canon_error_context_new(opts1, 0, 0)
     [] = canon_stream_drop_writable(StreamType(U8Type()), wsi)
     [] = canon_waitable_set_drop(seti)
-    [] = canon_error_context_drop(errctxi)
+    [] = canon_error_context_drop(mk_opts(), errctxi)
     return []
 
   func1 = store.lift(core_func1, ft1, opts1, inst1)
@@ -2103,7 +2103,7 @@ def test_wasm_to_wasm_stream():
 
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(rsi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem2, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem2, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_READ)
     assert(mem2[retp+0] == rsi)
     result,n = unpack_result(mem2[retp+4])
@@ -2131,7 +2131,7 @@ def test_wasm_to_wasm_stream():
     [ret] = canon_stream_read(StreamType(U8Type()), opts2, rsi, 0, 0)
     assert(ret == definitions.BLOCKED)
 
-    [event] = canon_waitable_set_wait(MemInst(mem2, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem2, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_READ)
     assert(mem2[retp+0] == rsi)
     p2 = int.from_bytes(mem2[retp+4 : retp+8], 'little', signed=False)
@@ -2178,7 +2178,7 @@ def test_wasm_to_wasm_stream_empty():
     retp = 16
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(wsi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem1, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem1, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_WRITE)
     assert(mem1[retp+0] == wsi)
     result,n = unpack_result(mem1[retp+4])
@@ -2188,7 +2188,7 @@ def test_wasm_to_wasm_stream_empty():
 
     [errctxi] = canon_error_context_new(opts1, 0, 0)
     [] = canon_stream_drop_writable(StreamType(None), wsi)
-    [] = canon_error_context_drop(errctxi)
+    [] = canon_error_context_drop(mk_opts(), errctxi)
     return []
 
   func1 = store.lift(core_func1, ft1, opts1, inst1)
@@ -2216,7 +2216,7 @@ def test_wasm_to_wasm_stream_empty():
 
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(rsi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem2, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem2, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_READ)
     assert(mem2[retp+0] == rsi)
     result,n = unpack_result(mem2[retp+4])
@@ -2382,7 +2382,7 @@ def test_futures():
 
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(rfi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.FUTURE_READ)
     assert(mem[retp+0] == rfi)
     assert(mem[retp+4] == CopyResult.COMPLETED)
@@ -2450,7 +2450,7 @@ def test_future_drop_readable_with_pending_write():
     retp = 16
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(wfi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.FUTURE_WRITE)
     assert(mem[retp+0] == wfi)
     assert(mem[retp+4] == CopyResult.DROPPED)
@@ -2488,12 +2488,12 @@ def test_stream_drop_both_ends_while_idle():
     rsi,wsi = unpack_new_ends(packed)
     [] = canon_waitable_join(rsi, seti)
     [] = canon_stream_drop_writable(stream_t, wsi)
-    [event] = canon_waitable_set_poll(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_poll(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_READ)
     assert(mem[retp+0] == rsi)
     result,n = unpack_result(mem[retp+4])
     assert(n == 0 and result == CopyResult.DROPPED)
-    [event] = canon_waitable_set_poll(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_poll(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.NONE)
     expect_fail(lambda: canon_stream_read(stream_t, opts, rsi, 0, 4))
     [] = canon_waitable_join(rsi, 0)
@@ -2505,7 +2505,7 @@ def test_stream_drop_both_ends_while_idle():
     rfi,wfi = unpack_new_ends(packed)
     [] = canon_waitable_join(wfi, seti)
     [] = canon_future_drop_readable(future_t, rfi)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.FUTURE_WRITE)
     assert(mem[retp+0] == wfi)
     assert(mem[retp+4] == CopyResult.DROPPED)
@@ -2621,7 +2621,7 @@ def test_cancel_subtask():
     [event,p1,p2] = args
     assert(event == EventCode.TASK_CANCELLED and p1 == 0 and p2 == 0)
     [si] = canon_context_get('i32', 0)
-    [event] = canon_waitable_set_poll(callee_mem, si, 0)
+    [event] = canon_waitable_set_poll(mk_opts(callee_mem), si, 0)
     assert(event == EventCode.NONE)
     [] = canon_task_cancel()
     return [CallbackCode.EXIT]
@@ -2718,7 +2718,7 @@ def test_cancel_subtask():
     assert(ret == definitions.BLOCKED)
     assert(caller_heap.memory[0] == 13)
     [] = canon_waitable_join(subi3, seti)
-    [ret] = canon_waitable_set_wait(caller_mem, seti, retp)
+    [ret] = canon_waitable_set_wait(mk_opts(caller_mem), seti, retp)
     assert(ret == EventCode.SUBTASK)
     assert(caller_heap.memory[retp+0] == subi3)
     assert(caller_heap.memory[retp+4] == Subtask.State.RETURNED)
@@ -2736,7 +2736,7 @@ def test_cancel_subtask():
     assert(ret == definitions.BLOCKED)
     assert(caller_heap.memory[0] == 13)
     [] = canon_waitable_join(subi4, seti)
-    [ret] = canon_waitable_set_wait(caller_mem, seti, retp)
+    [ret] = canon_waitable_set_wait(mk_opts(caller_mem), seti, retp)
     assert(ret == EventCode.SUBTASK)
     assert(caller_heap.memory[retp+0] == subi4)
     assert(caller_heap.memory[retp+4] == Subtask.State.CANCELLED_BEFORE_RETURNED)
@@ -2789,7 +2789,7 @@ def test_cancel_subtask():
       assert(ret == definitions.BLOCKED)
       assert(caller_heap.memory[0] == 13)
       [] = canon_waitable_join(subi, seti)
-      [ret] = canon_waitable_set_wait(caller_mem, seti, retp)
+      [ret] = canon_waitable_set_wait(mk_opts(caller_mem), seti, retp)
       assert(ret == EventCode.SUBTASK)
       assert(caller_heap.memory[retp+0] == subi)
       assert(caller_heap.memory[retp+4] == cancelled_state)
@@ -2797,7 +2797,7 @@ def test_cancel_subtask():
       assert(caller_heap.memory[4] == 45)
       [] = canon_subtask_drop(subi)
       [] = canon_waitable_join(subi_hog, seti)
-      [ret] = canon_waitable_set_wait(caller_mem, seti, retp)
+      [ret] = canon_waitable_set_wait(mk_opts(caller_mem), seti, retp)
       assert(ret == EventCode.SUBTASK)
       assert(caller_heap.memory[retp+0] == subi_hog)
       assert(caller_heap.memory[retp+4] == Subtask.State.RETURNED)
@@ -2815,7 +2815,7 @@ def test_cancel_subtask():
     assert(caller_heap.memory[0] == 13)
     host_fut1.set()
     [] = canon_waitable_join(subi, seti)
-    [event] = canon_waitable_set_wait(caller_mem, seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(caller_mem), seti, retp)
     assert(event == EventCode.SUBTASK)
     assert(caller_heap.memory[retp+0] == subi)
     assert(caller_heap.memory[retp+4] == Subtask.State.CANCELLED_BEFORE_RETURNED)
@@ -2833,7 +2833,7 @@ def test_cancel_subtask():
     assert(caller_heap.memory[0] == 13)
     host_fut2.set()
     [] = canon_waitable_join(subi, seti)
-    [event] = canon_waitable_set_wait(caller_mem, seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(caller_mem), seti, retp)
     assert(event == EventCode.SUBTASK)
     assert(caller_heap.memory[retp+0] == subi)
     assert(caller_heap.memory[retp+4] == Subtask.State.RETURNED)
@@ -2880,7 +2880,7 @@ def test_self_copy(elemt):
     [] = canon_future_drop_readable(FutureType(elemt), rfi)
 
     [] = canon_waitable_join(wfi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, 0)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, 0)
     assert(event == EventCode.FUTURE_WRITE)
     assert(mem[0] == wfi)
     assert(mem[4] == CopyResult.COMPLETED)
@@ -2900,7 +2900,7 @@ def test_self_copy(elemt):
     [] = canon_stream_drop_readable(StreamType(elemt), rsi)
 
     [] = canon_waitable_join(wsi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, 0)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, 0)
     assert(event == EventCode.STREAM_WRITE)
     assert(mem[0] == wsi)
     result,n = unpack_result(mem[4])
@@ -3115,7 +3115,7 @@ def test_sync_threads():
     [] = canon_thread_resume_later(threadi4_2)
     nonlocal wsi
     [wsi] = canon_waitable_set_new()
-    [event] = canon_waitable_set_wait(opts.memory, wsi, 0)
+    [event] = canon_waitable_set_wait(mk_opts(opts.memory), wsi, 0)
     assert(event == EventCode.FUTURE_READ)
     [] = canon_thread_resume_later(threadi5_1)
     return []
@@ -3202,6 +3202,982 @@ def test_sync_threads():
   assert(result == 42)
   assert(other_result == 43)
 
+def mk_gc_opts(encoding = 'utf8', post_return = None):
+  opts = mk_opts(memory = None, encoding = encoding, post_return = post_return)
+  opts.gc = True
+  return opts
+
+def mk_gc_cx(encoding = 'utf8', direction = 'lift', inst = None):
+  if inst is None:
+    inst = ComponentInstance(Store())
+  return LiftLowerContext(direction, mk_gc_opts(encoding), inst)
+
+def run_in_task(inst, f):
+  error = None
+  def thread_func():
+    nonlocal error
+    try:
+      f()
+    except BaseException as e:
+      error = e
+  task = Task(FuncType([],[]), CanonicalOptions(), inst, lambda: [], lambda _: ())
+  Thread(task, thread_func).resume()
+  if error is not None:
+    raise error
+
+def gc_struct_t(*field_types):
+  return gc_final_type(CoreStructType(tuple(CoreFieldType(t) for t in field_types)))
+
+def gc_array_t(elem_type):
+  return gc_final_type(CoreArrayType(CoreFieldType(elem_type)))
+
+def test_gc_flatten():
+  def flat(ft, direction = 'lift', encoding = 'utf8', inst = None):
+    return flatten_functype(mk_gc_cx(encoding, direction, inst), ft)
+
+  # Small scalars are i32 when flat but packed when in GC heap storage.
+  got = flat(FuncType([U8Type(), S16Type(), BoolType()], []))
+  assert(got == CoreFuncType(['i32','i32','i32'], []))
+  got = flat(FuncType([ListType(TupleType([BoolType(), S8Type(), U16Type()]))], []))
+  tup = gc_struct_t('i8', 'i8', 'i16')
+  assert(got == CoreFuncType([CoreRefType(gc_array_t(CoreRefType(tup)))], []))
+  got = flat(FuncType([U32Type(), S64Type(), F32Type()], [F64Type()]))
+  assert(got == CoreFuncType(['i32','i64','f32'], ['f64']))
+
+  # Strings.
+  utf8 = gc_array_t('i8')
+  utf16 = gc_array_t('i16')
+  assert(GC_UTF8_ARRAY == utf8 and GC_LATIN1_ARRAY == utf8 and GC_UTF16_ARRAY == utf16)
+  ft = FuncType([StringType()], [StringType()])
+  assert(flat(ft, encoding = 'utf8') == CoreFuncType([CoreRefType(utf8)], [CoreRefType(utf8)]))
+  assert(flat(ft, encoding = 'utf16') == CoreFuncType([CoreRefType(utf16)], [CoreRefType(utf16)]))
+  assert(flat(ft, encoding = 'latin1+utf16') == CoreFuncType([CoreRefType('array')], [CoreRefType('array')]))
+
+  # Records and tuples are flattened when flat, but are structs in storage.
+  point = TupleType([S32Type(), S32Type()])
+  line = RecordType([FieldType('a', point), FieldType('b', point)])
+  assert(flat(FuncType([line], [])) == CoreFuncType(['i32','i32','i32','i32'], []))
+  point_t = gc_struct_t('i32', 'i32')
+  line_t = gc_struct_t(CoreRefType(point_t), CoreRefType(point_t))
+  lines_t = gc_array_t(CoreRefType(line_t))
+  assert(flat(FuncType([ListType(line)], [])) == CoreFuncType([CoreRefType(lines_t)], []))
+
+  # Enums are i32 when flat but the smallest packed integer in storage.
+  color = EnumType(['red', 'green', 'blue'])
+  got = flat(FuncType([color, ListType(color)], []))
+  assert(got == CoreFuncType(['i32', CoreRefType(gc_array_t('i8'))], []))
+
+  # Variants with payloads are a rec group of a base struct and a final
+  # subtype for each case.
+  animal = VariantType([CaseType('cat', U32Type()), CaseType('dog', U16Type()), CaseType('rabbit', None)])
+  disc = CoreFieldType('i8')
+  rec = CoreRecType((
+    CoreSubType(False, (), CoreStructType((disc,))),
+    CoreSubType(True, (CoreRecIdx(0),), CoreStructType((disc, CoreFieldType('i32')))),
+    CoreSubType(True, (CoreRecIdx(0),), CoreStructType((disc, CoreFieldType('i16')))),
+    CoreSubType(True, (CoreRecIdx(0),), CoreStructType((disc,)))))
+  assert(flat(FuncType([animal], [])) == CoreFuncType([CoreRefType(CoreDefType(rec, 0))], []))
+  for i in range(1, 4):
+    assert(CoreDefType(rec, i).matches(CoreDefType(rec, 0)))
+    assert(not CoreDefType(rec, 0).matches(CoreDefType(rec, i)))
+
+  # Variants without payloads are lowered the same way, unlike enums.
+  shape = VariantType([CaseType('circle', None), CaseType('square', None)])
+  rec = CoreRecType((
+    CoreSubType(False, (), CoreStructType((disc,))),
+    CoreSubType(True, (CoreRecIdx(0),), CoreStructType((disc,))),
+    CoreSubType(True, (CoreRecIdx(0),), CoreStructType((disc,)))))
+  assert(flat(FuncType([shape], [])) == CoreFuncType([CoreRefType(CoreDefType(rec, 0))], []))
+  assert(flat(FuncType([ListType(shape)], [])) == CoreFuncType([CoreRefType(gc_array_t(CoreRefType(CoreDefType(rec, 0))))], []))
+
+  # Options and results desugar to variants, even without payloads.
+  tri_bool = OptionType(BoolType())
+  rec = CoreRecType((
+    CoreSubType(False, (), CoreStructType((disc,))),
+    CoreSubType(True, (CoreRecIdx(0),), CoreStructType((disc,))),
+    CoreSubType(True, (CoreRecIdx(0),), CoreStructType((disc, CoreFieldType('i8'))))))
+  assert(flat(FuncType([tri_bool], [])) == CoreFuncType([CoreRefType(CoreDefType(rec, 0))], []))
+  rec = CoreRecType((
+    CoreSubType(False, (), CoreStructType((disc,))),
+    CoreSubType(True, (CoreRecIdx(0),), CoreStructType((disc,))),
+    CoreSubType(True, (CoreRecIdx(0),), CoreStructType((disc,)))))
+  assert(flat(FuncType([ResultType(None, None)], [])) == CoreFuncType([CoreRefType(CoreDefType(rec, 0))], []))
+
+  # Flags are i32 when flat but the smallest packed integer in storage.
+  flags = FlagsType([f'f{i}' for i in range(9)])
+  got = flat(FuncType([flags, ListType(flags)], []))
+  assert(got == CoreFuncType(['i32', CoreRefType(gc_array_t('i16'))], []))
+
+  # Maps desugar to lists of tuples.
+  got = flat(FuncType([MapType(U32Type(), U8Type())], []))
+  assert(got == CoreFuncType([CoreRefType(gc_array_t(CoreRefType(gc_struct_t('i32', 'i8'))))], []))
+
+  # Fixed-length lists are lowered the same as variable-length lists.
+  got = flat(FuncType([ListType(U8Type(), 3)], []))
+  assert(got == CoreFuncType([CoreRefType(gc_array_t('i8'))], []))
+
+  # Handles and error contexts are externrefs, while streams and futures are
+  # `i32` indices.
+  store = Store()
+  impl_inst = ComponentInstance(store)
+  other_inst = ComponentInstance(store)
+  rt = ResourceType(impl_inst, 'i64')
+  ft = FuncType([OwnType(rt), BorrowType(rt), FutureType(BoolType()), StreamType(U32Type()), ErrorContextType()], [])
+  assert(flat(ft, 'lift', inst = other_inst) == CoreFuncType(2 * [EXTERNREF] + 2 * ['i32'] + [EXTERNREF], []))
+  assert(flat(ft, 'lower', inst = other_inst) == CoreFuncType(2 * [EXTERNREF] + 2 * ['i32'] + [EXTERNREF], []))
+  assert(flat(ft, 'lower', inst = impl_inst) == CoreFuncType(2 * [EXTERNREF] + 2 * ['i32'] + [EXTERNREF], []))
+  # ... except borrows lowered into the resource's defining component.
+  assert(flat(ft, 'lift', inst = impl_inst) == CoreFuncType([EXTERNREF, 'i64'] + 2 * ['i32'] + [EXTERNREF], []))
+
+  # Too many flat params are passed as a single struct of all the params.
+  ft = FuncType([U8Type() for _ in range(17)], [])
+  assert(flat(ft) == CoreFuncType([CoreRefType(gc_struct_t(*(17 * ['i8'])))], []))
+  ft = FuncType([U8Type() for _ in range(16)], [])
+  assert(flat(ft) == CoreFuncType(16 * ['i32'], []))
+
+  # Too many flat results return the result's storage type (in both directions).
+  big = TupleType([U8Type() for _ in range(17)])
+  ft = FuncType([], [big])
+  for direction in ['lift', 'lower']:
+    assert(flat(ft, direction) == CoreFuncType([], [CoreRefType(gc_struct_t(*(17 * ['i8'])))]))
+  ft = FuncType([], [TupleType([U8Type() for _ in range(16)])])
+  assert(flat(ft) == CoreFuncType([], 16 * ['i32']))
+
+  # Async lifts and lowers.
+  def async_flat(ft, direction, callback = None):
+    cx = mk_gc_cx(direction = direction)
+    cx.opts.async_ = True
+    cx.opts.callback = callback
+    return flatten_functype(cx, ft)
+  ft = FuncType([U8Type() for _ in range(17)], [StringType()], async_ = True)
+  params_t = CoreRefType(gc_struct_t(*(17 * ['i8'])))
+  assert(async_flat(ft, 'lift', callback = lambda _: None) == CoreFuncType([params_t], ['i32']))
+  assert(async_flat(ft, 'lift') == CoreFuncType([params_t], []))
+  results_t = CoreRefType(gc_final_type(CoreStructType((CoreFieldType(CoreRefType(GC_UTF8_ARRAY, nullable = True), mutable = True),))))
+  assert(async_flat(ft, 'lower') == CoreFuncType([params_t, results_t], ['i32']))
+  ft = FuncType([U8Type() for _ in range(4)], [], async_ = True)
+  assert(async_flat(ft, 'lower') == CoreFuncType(4 * ['i32'], ['i32']))
+  ft = FuncType([U8Type() for _ in range(5)], [], async_ = True)
+  assert(async_flat(ft, 'lower') == CoreFuncType([CoreRefType(gc_struct_t(*(5 * ['i8'])))], ['i32']))
+
+def test_gc_values():
+  big_tuple_t = TupleType([U32Type() for _ in range(16)] + [StringType()])
+  big_tuple_v = mk_tup(*range(16), mk_str("big"))
+  animal = VariantType([CaseType('cat', U32Type()), CaseType('dog', S16Type()), CaseType('rabbit', None)])
+  cases = [
+    (BoolType(), True),
+    (S8Type(), -1),
+    (U8Type(), 255),
+    (S16Type(), -2),
+    (U16Type(), 65535),
+    (S32Type(), -3),
+    (U32Type(), 2**32-1),
+    (S64Type(), -4),
+    (U64Type(), 2**64-1),
+    (F32Type(), 1.5),
+    (F64Type(), -2.5),
+    (CharType(), '\U0001F6F8'),
+    (StringType(), mk_str("hello")),
+    (StringType(), mk_str("héllo")),
+    (StringType(), mk_str("hēllo \U0001F6F8")),
+    (ListType(S8Type()), [-1, 0, 1, -128, 127]),
+    (ListType(S16Type()), [-1, 0, 1, -32768, 32767]),
+    (ListType(BoolType()), [True, False, True]),
+    (ListType(CharType()), ['a', 'é', '\U0001F6F8']),
+    (ListType(F32Type()), [1.5, -0.5]),
+    (ListType(U8Type(), 3), [1, 2, 3]),
+    (ListType(StringType()), [mk_str("a"), mk_str("ē"), mk_str("c")]),
+    (ListType(ListType(StringType())), [[mk_str("one"), mk_str("two")], [mk_str("three")]]),
+    (TupleType([U16Type(), S8Type()]), mk_tup(3, -4)),
+    (ListType(TupleType([U16Type(), S8Type()])), [mk_tup(3, -4), mk_tup(5, 6)]),
+    (ListType(TupleType([S32Type(), S64Type(), U64Type(), F64Type(), CharType()])),
+     [mk_tup(-2**31, -2**63, 2**64-1, -0.5, '\u00e9'), mk_tup(7, 8, 9, 1.0, 'a')]),
+    (EnumType(['a', 'b', 'c']), {'c': None}),
+    (ListType(EnumType(['a', 'b', 'c'])), [{'c': None}, {'a': None}]),
+    (VariantType([CaseType('a', None), CaseType('b', None)]), {'b': None}),
+    (ListType(VariantType([CaseType('a', None), CaseType('b', None)])), [{'b': None}, {'a': None}]),
+    (ResultType(None, None), {'error': None}),
+    (FlagsType(['a', 'b']), {'a': False, 'b': True}),
+    (ListType(FlagsType([str(i) for i in range(9)])), [{str(i): i % 2 == 0 for i in range(9)}]),
+    (animal, {'cat': 42}),
+    (animal, {'dog': -42}),
+    (animal, {'rabbit': None}),
+    (ListType(animal), [{'cat': 1}, {'dog': -1}, {'rabbit': None}]),
+    (OptionType(StringType()), {'some': mk_str("x")}),
+    (OptionType(StringType()), {'none': None}),
+    (ResultType(U32Type(), BoolType()), {'error': True}),
+    (ListType(OptionType(TupleType([StringType(), U16Type()]))), [{'some': mk_tup(mk_str("answer"), 42)}, {'none': None}]),
+    (MapType(U32Type(), StringType()), [mk_tup(1, mk_str("one")), mk_tup(2, mk_str("two"))]),
+    (big_tuple_t, big_tuple_v),
+    (VariantType([CaseType('x', big_tuple_t)]), {'x': big_tuple_v}),
+  ]
+
+  # Lift each value as both a parameter and a result of an identity function
+  # lifted with the GC ABI in each string encoding.
+  for encoding in ['utf8', 'utf16', 'latin1+utf16']:
+    for t, v in cases:
+      store = Store()
+      ft = FuncType([t], [t])
+      def callee(args):
+        if len(flatten_type(mk_gc_cx(encoding), t)) > MAX_FLAT_PARAMS:
+          [params] = args
+          return [struct_get(params, 0)]
+        return args
+      callee_inst = ComponentInstance(store)
+      got = None
+      def on_start():
+        return [v]
+      def on_resolve(result):
+        nonlocal got
+        [got] = result
+      lift_and_run(mk_gc_opts(encoding), callee_inst, ft, callee, on_start, on_resolve)
+      if not equal_modulo_string_encoding(got, v):
+        fail("test_gc_values({},{},{}) got {}".format(encoding, t, v, got))
+
+      # Then call the same GC-lifted function from a component that lowers it
+      # with the GC ABI using a (possibly) different string encoding.
+      for caller_encoding in ['utf8', 'utf16', 'latin1+utf16']:
+        store = Store()
+        callee_inst = ComponentInstance(store)
+        func = store.lift(callee, ft, mk_gc_opts(encoding), callee_inst)
+        caller_inst = ComponentInstance(store)
+        caller_opts = mk_gc_opts(caller_encoding)
+        def core_caller(args):
+          cx = LiftLowerContext('lower', caller_opts, caller_inst)
+          flat_args = lower_flat_values(cx, MAX_FLAT_PARAMS, [v], [t])
+          flat_results = store.lower(func, ft, caller_opts, caller_inst)(flat_args)
+          assert(types_match_values(flatten_functype(cx, ft).results, flat_results))
+          [got] = lift_flat_values(cx, MAX_FLAT_GC_RESULTS, CoreValueIter(flat_results), [t], is_result = True)
+          if not equal_modulo_string_encoding(got, v):
+            fail("test_gc_values({},{},{},{}) got {}".format(encoding, caller_encoding, t, v, got))
+          return []
+        lift_and_run(mk_opts(), caller_inst, FuncType([], []), core_caller, lambda: [], lambda _: ())
+
+def test_gc_reuse():
+  # A GC-lowering caller calls a GC-lifted identity function. The objects that
+  # the caller passes are reused (rather than copied) by both the callee's
+  # lowering of its parameters and the caller's lowering of the results, unless
+  # the type contains a string and the two components' string encodings differ.
+  # The `inner` function, if given, picks an object nested in the caller's
+  # object that is always reused because its own type contains no strings.
+  big_tuple_t = TupleType([U32Type() for _ in range(16)] + [StringType()])
+  cases = [
+    (ListType(U8Type()), [1, 2, 3], False, None),
+    (ListType(F64Type()), [1.5], False, None),
+    (ListType(BoolType(), 2), [True, False], False, None),
+    (OptionType(TupleType([U32Type(), BoolType()])), {'some': mk_tup(1, True)}, False, None),
+    (ResultType(ListType(S8Type()), None), {'ok': [-1]}, False, None),
+    (ListType(FlagsType(['a', 'b'])), [{'a': True, 'b': False}], False, None),
+    (StringType(), mk_str("hé"), True, None),
+    (ListType(StringType()), [mk_str("a"), mk_str("b")], True, None),
+    (VariantType([CaseType('a', ListType(U16Type())), CaseType('b', StringType())]), {'a': [1]}, True,
+     lambda o: struct_get(o, 1)),
+    (ListType(TupleType([StringType(), ListType(U8Type())])), [{'0': mk_str("x"), '1': [1]}], True,
+     lambda o: struct_get(array_get(o, 0), 1)),
+    (big_tuple_t, mk_tup(*range(16), mk_str("big")), True, None),
+  ]
+  encodings = ['utf8', 'utf16', 'latin1+utf16']
+  for callee_encoding in encodings:
+    for caller_encoding in encodings:
+      for t, v, has_string, inner in cases:
+        reuse = not has_string or callee_encoding == caller_encoding
+        ft = FuncType([t], [t])
+        overflow = len(flatten_type(mk_gc_cx(), t)) > MAX_FLAT_PARAMS
+        received = None
+        def callee(args):
+          nonlocal received
+          if overflow:
+            [params] = args
+            received = struct_get(params, 0)
+          else:
+            [received] = args
+          return [received]
+        store = Store()
+        callee_inst = ComponentInstance(store)
+        func = store.lift(callee, ft, mk_gc_opts(callee_encoding), callee_inst)
+        caller_inst = ComponentInstance(store)
+        caller_opts = mk_gc_opts(caller_encoding)
+        def core_caller(args):
+          cx = LiftLowerContext('lower', caller_opts, caller_inst)
+          flat_args = lower_flat_values(cx, MAX_FLAT_PARAMS, [v], [t])
+          sent = struct_get(flat_args[0], 0) if overflow else flat_args[0]
+          [got] = store.lower(func, ft, caller_opts, caller_inst)(flat_args)
+          if (received is sent) != reuse or (got is sent) != reuse:
+            fail("test_gc_reuse({},{},{}) expected reuse == {}".format(callee_encoding, caller_encoding, t, reuse))
+          if inner is not None:
+            assert(inner(received) is inner(sent) and inner(got) is inner(sent))
+          if not equal_modulo_string_encoding(lift_gc_value(cx, got, t), v):
+            fail("test_gc_reuse({},{},{}) got wrong value".format(callee_encoding, caller_encoding, t))
+          return []
+        lift_and_run(mk_opts(), caller_inst, FuncType([], []), core_caller, lambda: [], lambda _: ())
+
+  # Values created by the host (or lifted from linear memory) have no source
+  # object and so are lowered into a new object every time, while a value lifted
+  # from a GC object is lowered into that same object every time.
+  cx = mk_gc_cx(direction = 'lower')
+  t = ListType(StringType())
+  v = [mk_str("a")]
+  a = lower_gc_value(cx, v, t)
+  assert(a is not lower_gc_value(cx, v, t))
+  lifted = lift_gc_value(mk_gc_cx(), a, t)
+  assert(lifted == v and lifted.source_object.obj is a)
+  assert(lower_gc_value(cx, lifted, t) is a and lower_gc_value(cx, lifted, t) is a)
+  assert(lower_gc_value(cx, lifted[0], StringType()) is array_get(a, 0))
+
+  # Types containing handles are never reused, since lowering a handle adds it
+  # to the lowering component's handle table, but objects nested inside them
+  # whose types do not contain handles are still reused.
+  store = Store()
+  rt = ResourceType(ComponentInstance(store), 'i32')
+  t = ListType(TupleType([OwnType(rt), ListType(U8Type())]))
+  ft = FuncType([t], [t])
+  received = None
+  def callee(args):
+    nonlocal received
+    [received] = args
+    return [received]
+  callee_inst = ComponentInstance(store)
+  opts = mk_gc_opts()
+  func = store.lift(callee, ft, opts, callee_inst)
+  caller_inst = ComponentInstance(store)
+  def core_caller(args):
+    cx = LiftLowerContext('lower', opts, caller_inst)
+    [h] = canon_resource_new(rt, opts, 42)
+    bs = array_new_fixed(gc_list_type(cx, U8Type()), [1, 2])
+    tup = struct_new(gc_storage_type(cx, t.t).heap_type, [h, bs])
+    sent = array_new_fixed(gc_list_type(cx, t.t), [tup])
+    [got] = store.lower(func, ft, opts, caller_inst)([sent])
+    assert(received is not sent and got is not sent and got is not received)
+    [rtup] = received.elems
+    assert(rtup is not tup and struct_get(rtup, 0) is not h and struct_get(rtup, 1) is bs)
+    [gtup] = got.elems
+    assert(gtup is not tup and gtup is not rtup and struct_get(gtup, 1) is bs)
+    assert(canon_resource_rep(rt, opts, struct_get(gtup, 0)) == [42])
+    return []
+  lift_and_run(mk_opts(), caller_inst, FuncType([], []), core_caller, lambda: [], lambda _: ())
+
+  # Stream elements read out of one component's array and written into
+  # another's are reused in the same way.
+  for src_encoding in encodings:
+    for dst_encoding in encodings:
+      src_cx = mk_gc_cx(src_encoding)
+      dst_cx = mk_gc_cx(dst_encoding, 'lower')
+      for t, v, has_string in [(StringType(), mk_str("ō"), True), (ListType(U8Type()), [7], False)]:
+        elems = [lower_gc_value(mk_gc_cx(src_encoding, 'lower'), v, t) for _ in range(2)]
+        src = ReadableGcBuffer(t, src_cx, elems, 0, 2)
+        dst_elems = [None, None]
+        WritableGcBuffer(t, dst_cx, dst_elems, 0, 2).write(src.read(2))
+        reuse = not has_string or src_encoding == dst_encoding
+        assert(all((d is e) == reuse for d,e in zip(dst_elems, elems)))
+
+def test_gc_strings():
+  def lift(encoding, a):
+    cx = mk_gc_cx(encoding)
+    got = None
+    def f():
+      nonlocal got
+      got = lift_flat(cx, CoreValueIter([a]), StringType())
+    run_in_task(cx.inst, f)
+    return got
+
+  def lower(encoding, s):
+    cx = mk_gc_cx(encoding, 'lower')
+    return lower_flat(cx, mk_str(s), StringType())[0]
+
+  a = lower('utf8', 'hé')
+  assert(a.t == GC_UTF8_ARRAY and a.elems == [0x68, 0xc3, 0xa9])
+  a = lower('utf16', '\U0001F6F8')
+  assert(a.t == GC_UTF16_ARRAY and a.elems == [0xd83d, 0xdef8])
+  a = lower('latin1+utf16', 'hé')
+  assert(a.t == GC_LATIN1_ARRAY and a.elems == [0x68, 0xe9])
+  a = lower('latin1+utf16', 'hē')
+  assert(a.t == GC_UTF16_ARRAY and a.elems == [0x68, 0x113])
+
+  assert(lift('utf8', array_new_fixed(GC_UTF8_ARRAY, [0x68, 0xc3, 0xa9])) == ('hé', StringHint.UTF8, 3))
+  assert(lift('utf16', array_new_fixed(GC_UTF16_ARRAY, [0xd83d, 0xdef8])) == ('\U0001F6F8', StringHint.UTF16, 2))
+  assert(lift('latin1+utf16', array_new_fixed(GC_LATIN1_ARRAY, [0x68, 0xe9])) == ('hé', StringHint.DYNAMIC_LATIN1, 2))
+  assert(lift('latin1+utf16', array_new_fixed(GC_UTF16_ARRAY, [0x68, 0x113])) == ('hē', StringHint.DYNAMIC_UTF16, 2))
+
+  # Invalid encodings trap.
+  try:
+    lift('utf8', array_new_fixed(GC_UTF8_ARRAY, [0xff]))
+    fail("expected trap")
+  except Trap:
+    pass
+  try:
+    lift('utf16', array_new_fixed(GC_UTF16_ARRAY, [0xd83d]))
+    fail("expected trap")
+  except Trap:
+    pass
+  # latin1+utf16 strings must be one of the two array types.
+  try:
+    lift('latin1+utf16', array_new_fixed(gc_array_t('i32'), [0x68]))
+    fail("expected trap")
+  except Trap:
+    pass
+
+  # GC-lifted latin1+utf16 strings can be stored into linear memory using either
+  # address type.
+  for addr_type in ['i32', 'i64']:
+    for s in ['hé', 'hē']:
+      v = lift('latin1+utf16', lower('latin1+utf16', s))
+      heap = Heap(100)
+      cx = mk_cx(MemInst(heap.memory, addr_type), 'latin1+utf16', heap.realloc)
+      def f():
+        flat = lower_flat(cx, v, StringType())
+        got = lift_flat(cx, CoreValueIter(flat), StringType())
+        assert(got[0] == s)
+      run_in_task(cx.inst, f)
+
+def test_gc_lift_traps():
+  def expect_trap(t, v, encoding = 'utf8'):
+    cx = mk_gc_cx(encoding)
+    def f():
+      try:
+        lift_flat(cx, CoreValueIter([v]), t)
+      except Trap:
+        cx.inst.store.lockdown = False
+        return
+      fail("expected trap lifting {} from {}".format(t, v))
+    run_in_task(cx.inst, f)
+
+  # Out-of-range discriminants.
+  expect_trap(EnumType(['a', 'b']), 2)
+  cx = mk_gc_cx()
+  t = ListType(EnumType(['a', 'b']))
+  expect_trap(t, array_new_fixed(gc_list_type(cx, EnumType(['a', 'b'])), [0, 2]))
+
+  # Variant structs must have a valid discriminant and the matching case type.
+  animal = VariantType([CaseType('cat', U32Type()), CaseType('dog', U16Type()), CaseType('rabbit', None)])
+  rec = gc_variant_rec_type(cx, animal.cases)
+  expect_trap(animal, struct_new(CoreDefType(rec, 0), [0]))
+  expect_trap(animal, struct_new(CoreDefType(rec, 1), [1, 7]))
+  expect_trap(animal, struct_new(CoreDefType(rec, 3), [3]))
+  expect_trap(animal, struct_new(CoreDefType(rec, 3), [0]))
+  shape = VariantType([CaseType('circle', None), CaseType('square', None)])
+  rec = gc_variant_rec_type(cx, shape.cases)
+  expect_trap(shape, struct_new(CoreDefType(rec, 1), [1]))
+  expect_trap(shape, struct_new(CoreDefType(rec, 2), [2]))
+
+  # Bools in GC heap storage must be 0 or 1 and flags must not set bits beyond
+  # their labels, so that reusing a lifted object never passes along any bits
+  # that a fresh lowering would not have produced.
+  expect_trap(ListType(BoolType()), array_new_fixed(gc_list_type(cx, BoolType()), [0, 1, 2]))
+  flags = FlagsType(['a', 'b', 'c'])
+  expect_trap(ListType(flags), array_new_fixed(gc_list_type(cx, flags), [7, 8]))
+
+  # Fixed-length lists must have the right length.
+  t = ListType(U8Type(), 3)
+  expect_trap(t, array_new_fixed(gc_list_type(cx, U8Type()), [1, 2]))
+  expect_trap(t, array_new_fixed(gc_list_type(cx, U8Type()), [1, 2, 3, 4]))
+
+  # Lists and strings respect the same byte length limits as linear memory.
+  before = (definitions.MAX_LIST_BYTE_LENGTH, definitions.MAX_STRING_BYTE_LENGTH)
+  definitions.MAX_LIST_BYTE_LENGTH = 7
+  definitions.MAX_STRING_BYTE_LENGTH = 7
+  expect_trap(ListType(U16Type()), array_new_fixed(gc_list_type(cx, U16Type()), [1, 2, 3, 4]))
+  expect_trap(StringType(), array_new_fixed(GC_UTF16_ARRAY, [0x61, 0x62, 0x63, 0x64]), 'utf16')
+  definitions.MAX_LIST_BYTE_LENGTH, definitions.MAX_STRING_BYTE_LENGTH = before
+
+  # Handles must be boxed handle indices.
+  store = Store()
+  inst = ComponentInstance(store)
+  rt = ResourceType(inst, 'i32')
+  expect_trap(OwnType(rt), "not a handle")
+  other_inst = ComponentInstance(store)
+  expect_trap(OwnType(rt), HandleRef(other_inst, other_inst.handles.add(ResourceHandle(rt, 0, own = True))))
+
+def test_gc_handles():
+  dtor_value = None
+  def dtor(args):
+    nonlocal dtor_value
+    [dtor_value] = args
+    return []
+
+  store = Store()
+  producer_inst = ComponentInstance(store)
+  rt = ResourceType(producer_inst, 'i32', dtor)
+  inst = ComponentInstance(store)
+  opts = mk_gc_opts()
+
+  host_ft = FuncType([BorrowType(rt), ListType(OwnType(rt))], [OwnType(rt)])
+  def host_func(on_start, on_return, wait_until):
+    args = on_start()
+    assert(args == [42, [43]])
+    on_return([45])
+  host_func_inst = mk_host_func(store, host_func, host_ft)
+
+  def core_wasm(args):
+    nonlocal dtor_value
+    [h1, h2] = args
+    assert(isinstance(h1, HandleRef) and isinstance(h2, HandleRef))
+    assert(canon_resource_rep(rt, mk_gc_opts(), h1) == [42])
+    assert(canon_resource_rep(rt, mk_gc_opts(), h2) == [43])
+    hs = array_new_fixed(gc_list_type(LiftLowerContext('lower', opts, inst), OwnType(rt)), [h2])
+    [h3] = store.lower(host_func_inst, host_ft, opts, inst)([h1, hs])
+    assert(isinstance(h3, HandleRef))
+    assert(canon_resource_rep(rt, mk_gc_opts(), h3) == [45])
+    # h2 was moved to the callee, so its index was reused for h3 and h2 is stale.
+    assert(h2.index == h3.index)
+    expect_fail(lambda: canon_resource_rep(rt, mk_gc_opts(), h2))
+    expect_fail(lambda: canon_resource_rep(rt, mk_gc_opts(), h2.index))
+    [h4] = canon_resource_new(rt, mk_gc_opts(), 46)
+    assert(isinstance(h4, HandleRef))
+    dtor_value = None
+    assert(canon_resource_drop(rt, mk_gc_opts(), h1) == [])
+    assert(dtor_value == 42)
+    return [h3, h4]
+
+  ft = FuncType([OwnType(rt), OwnType(rt)], [TupleType([OwnType(rt), OwnType(rt)])])
+  got = None
+  def on_resolve(results):
+    nonlocal got
+    got = results
+  lift_and_run(opts, inst, ft, core_wasm, lambda: [42, 43], on_resolve)
+  assert(got == [mk_tup(45, 46)])
+  assert(all(h is None for h in inst.handles.array))
+
+  # Borrows lowered into the defining component pass the rep, both as flat
+  # values and in GC heap storage.
+  rt2 = ResourceType(inst, 'i64')
+  def core_wasm2(args):
+    [rep, rs] = args
+    assert(rep == 7)
+    assert(rs.elems == [8, 9])
+    return []
+  ft = FuncType([BorrowType(rt2), ListType(BorrowType(rt2))], [])
+  lift_and_run(opts, inst, ft, core_wasm2, lambda: [7, [8, 9]], lambda _: ())
+
+def test_gc_streams():
+  # With gc, streams and futures are `i32` indices, both as flat values and in
+  # GC heap storage.
+  store = Store()
+  inst = ComponentInstance(store)
+  stream_t = StreamType(U8Type())
+  future_t = FutureType(U8Type())
+  sr, sw = new_stream(U8Type(), None)
+  fr, fw = new_future(U8Type(), None)
+  def core_wasm(args):
+    [si, fs] = args
+    assert(isinstance(inst.handles.get(si), ReadableStreamEnd))
+    [fi] = fs.elems
+    assert(isinstance(inst.handles.get(fi), ReadableFutureEnd))
+    return [si, fs]
+  ft = FuncType([stream_t, ListType(future_t)], [TupleType([stream_t, ListType(future_t)])])
+  got = None
+  def on_resolve(results):
+    nonlocal got
+    [got] = results
+  lift_and_run(mk_gc_opts(), inst, ft, core_wasm, lambda: [sr, [fr]], on_resolve)
+  assert(got == {'0': sr, '1': [fr]})
+  assert(all(h is None for h in inst.handles.array))
+
+def test_gc_futures():
+  store = Store()
+  inst = ComponentInstance(store)
+  gc_opts = mk_gc_opts()
+  async_gc_opts = mk_gc_opts()
+  async_gc_opts.async_ = True
+
+  def host_end(end):
+    end.owner = None
+    end.index = None
+    return end
+
+  def guest_end(end):
+    end.owner = inst
+    end.index = inst.handles.add(end)
+    return end.index
+
+  cx = LiftLowerContext('lower', gc_opts, inst)
+  def mk_cell(t, junk):
+    return struct_new(gc_async_results_type(cx, t), [junk])
+
+  def core_wasm(args):
+    # Futures within the same component: an async write blocks until a sync
+    # read completes it, which overwrites the cell's field with the value's GC
+    # heap storage representation.
+    for t, written, stored, junk in [(S8Type(), 0x1ff, 0xff, 7),
+                                     (U16Type(), 0xbeef, 0xbeef, 7),
+                                     (F64Type(), -1.5, -1.5, 7.0)]:
+      future_t = FutureType(t)
+      r, w = unpack_new_ends(canon_future_new(future_t)[0])
+      assert(canon_future_write(future_t, async_gc_opts, w, written) == [BLOCKED])
+      cell = mk_cell(t, junk)
+      assert(canon_future_read(future_t, gc_opts, r, cell) == [CopyResult.COMPLETED])
+      assert(cell.fields == [stored])
+    future_t = FutureType(None)
+    r, w = unpack_new_ends(canon_future_new(future_t)[0])
+    assert(canon_future_write(future_t, async_gc_opts, w) == [BLOCKED])
+    assert(canon_future_read(future_t, gc_opts, r) == [CopyResult.COMPLETED])
+
+    # A host writer and a GC reader of a `future<string>`.
+    future_t = FutureType(StringType())
+    reader, writer = new_future(StringType(), None)
+    host_end(writer)
+    r = guest_end(reader)
+    writer.copy(HostReadableBuffer(StringType(), [mk_str("hi")]))
+    cell = mk_cell(StringType(), None)
+    assert(canon_future_read(future_t, gc_opts, r, cell) == [CopyResult.COMPLETED])
+    assert(cell.fields[0].t == GC_UTF8_ARRAY and cell.fields[0].elems == list(b'hi'))
+
+    # If no value is read, the cell is left untouched.
+    reader, writer = new_future(StringType(), None)
+    host_end(writer)
+    r = guest_end(reader)
+    writer.drop()
+    junk = array_new_fixed(GC_UTF8_ARRAY, [])
+    cell = mk_cell(StringType(), junk)
+    assert(canon_future_read(future_t, gc_opts, r, cell) == [CopyResult.DROPPED])
+    assert(cell.fields[0] is junk)
+
+    # A GC writer and a host reader: the written value is lifted when read.
+    reader, writer = new_future(StringType(), None)
+    host_end(reader)
+    w = guest_end(writer)
+    a = array_new_fixed(GC_UTF8_ARRAY, list(b'yo'))
+    assert(canon_future_write(future_t, async_gc_opts, w, a) == [BLOCKED])
+    buffer = HostWritableBuffer(StringType(), 1)
+    reader.copy(buffer)
+    assert(buffer.received == [('yo', StringHint.UTF8, 2)])
+
+    # An async read that blocks writes the cell when the value arrives.
+    reader, writer = new_future(StringType(), None)
+    host_end(writer)
+    r = guest_end(reader)
+    cell = mk_cell(StringType(), None)
+    assert(canon_future_read(future_t, async_gc_opts, r, cell) == [BLOCKED])
+    assert(cell.fields[0] is None)
+    writer.copy(HostReadableBuffer(StringType(), [mk_str("later")]))
+    assert(cell.fields[0].elems == list(b'later'))
+
+    # Cancelling a blocked read leaves the cell untouched.
+    reader, writer = new_future(StringType(), None)
+    host_end(writer)
+    r = guest_end(reader)
+    cell = mk_cell(StringType(), junk)
+    assert(canon_future_read(future_t, async_gc_opts, r, cell) == [BLOCKED])
+    assert(canon_future_cancel_read(future_t, False, r) == [CopyResult.CANCELLED])
+    assert(cell.fields[0] is junk)
+    return []
+
+  lift_and_run(mk_opts(), inst, FuncType([], []), core_wasm, lambda: [], lambda _: ())
+
+def test_gc_stream_copy():
+  store = Store()
+  inst = ComponentInstance(store)
+  gc_opts = mk_gc_opts()
+  async_gc_opts = mk_gc_opts()
+  async_gc_opts.async_ = True
+  cx = LiftLowerContext('lower', gc_opts, inst)
+
+  def read_array_t(t):
+    elem = CoreFieldType(nullable_type(gc_storage_type(cx, t)), mutable = True)
+    return gc_final_type(CoreArrayType(elem))
+
+  def packed(result, progress):
+    return result | (progress << 4)
+
+  def host_end(end):
+    end.owner = None
+    end.index = None
+    return end
+
+  def guest_end(end):
+    end.owner = inst
+    end.index = inst.handles.add(end)
+    return end.index
+
+  def core_wasm(args):
+    # A stream within the same component: an async write blocks until a sync
+    # read copies into the given range of the reader's array.
+    stream_t = StreamType(U8Type())
+    r, w = unpack_new_ends(canon_stream_new(stream_t)[0])
+    src = array_new_fixed(gc_list_type(cx, U8Type()), [7, 1, 2, 3])
+    assert(canon_stream_write(stream_t, async_gc_opts, w, src, 1, 3) == [BLOCKED])
+    dst = array_new_fixed(read_array_t(U8Type()), [0, 0, 0, 0, 0])
+    assert(canon_stream_read(stream_t, gc_opts, r, dst, 1, 4) == [packed(CopyResult.COMPLETED, 3)])
+    assert(dst.elems == [0, 1, 2, 3, 0])
+
+    # Out-of-bounds buffers trap eagerly, even when the length is 0.
+    expect_fail(lambda: canon_stream_read(stream_t, gc_opts, r, dst, 6, 0))
+    r, w = unpack_new_ends(canon_stream_new(stream_t)[0])
+    expect_fail(lambda: canon_stream_write(stream_t, gc_opts, w, src, 2, 3))
+
+    # An async read that blocks returns BLOCKED and is filled in later.
+    r, w = unpack_new_ends(canon_stream_new(stream_t)[0])
+    dst = array_new_fixed(read_array_t(U8Type()), [0, 0])
+    assert(canon_stream_read(stream_t, async_gc_opts, r, dst, 0, 2) == [BLOCKED])
+    assert(canon_stream_write(stream_t, gc_opts, w, src, 0, 2) == [packed(CopyResult.COMPLETED, 2)])
+    assert(dst.elems == [7, 1])
+
+    # A stream without an element type just takes a length.
+    stream_t = StreamType(None)
+    r, w = unpack_new_ends(canon_stream_new(stream_t)[0])
+    assert(canon_stream_write(stream_t, async_gc_opts, w, 2) == [BLOCKED])
+    assert(canon_stream_read(stream_t, gc_opts, r, 5) == [packed(CopyResult.COMPLETED, 2)])
+
+    # A host writer and a GC reader of a `stream<string>`.
+    stream_t = StreamType(StringType())
+    reader, writer = new_stream(StringType(), None)
+    host_end(writer)
+    r = guest_end(reader)
+    writer.copy(HostReadableBuffer(StringType(), [mk_str("a"), mk_str("bc")]))
+    dst = array_new_fixed(read_array_t(StringType()), [None, None, None])
+    assert(canon_stream_read(stream_t, gc_opts, r, dst, 0, 3) == [packed(CopyResult.COMPLETED, 2)])
+    assert([a.elems for a in dst.elems[:2]] == [list(b'a'), list(b'bc')] and dst.elems[2] is None)
+
+    # A GC writer and a host reader: elements are lifted when read.
+    reader, writer = new_stream(StringType(), None)
+    host_end(reader)
+    w = guest_end(writer)
+    src = array_new_fixed(gc_list_type(cx, StringType()),
+                          [array_new_fixed(GC_UTF8_ARRAY, list(b'x')),
+                           array_new_fixed(GC_UTF8_ARRAY, list(b'yz'))])
+    assert(canon_stream_write(stream_t, async_gc_opts, w, src, 0, 2) == [BLOCKED])
+    buffer = HostWritableBuffer(StringType(), 2)
+    reader.copy(buffer)
+    assert(buffer.received == [('x', StringHint.UTF8, 1), ('yz', StringHint.UTF8, 2)])
+    return []
+
+  lift_and_run(mk_opts(), inst, FuncType([], []), core_wasm, lambda: [], lambda _: ())
+
+def test_gc_error_context():
+  store = Store()
+  inst = ComponentInstance(store)
+  def core_wasm(args):
+    for s, encoding, array_t, elems in [
+        ('h\u00e9', 'utf8', GC_UTF8_ARRAY, [0x68, 0xc3, 0xa9]),
+        ('h\u00e9', 'utf16', GC_UTF16_ARRAY, [0x68, 0xe9]),
+        ('h\u00e9', 'latin1+utf16', GC_LATIN1_ARRAY, [0x68, 0xe9]),
+        ('h\u0113', 'latin1+utf16', GC_UTF16_ARRAY, [0x68, 0x113])]:
+      r = HandleRef(inst, inst.handles.add(ErrorContext(mk_str(s))))
+      [a] = canon_error_context_debug_message(mk_gc_opts(encoding), r)
+      assert(a.t == array_t and a.elems == elems)
+      assert(canon_error_context_drop(mk_gc_opts(), r) == [])
+    expect_fail(lambda: canon_error_context_debug_message(mk_gc_opts(), 1))
+
+    # In the deterministic profile, the debug message is always discarded.
+    [r] = canon_error_context_new(mk_gc_opts(), array_new_fixed(GC_UTF8_ARRAY, list(b'hi')))
+    assert(isinstance(r, HandleRef))
+    [a] = canon_error_context_debug_message(mk_gc_opts(), r)
+    assert(a.t == GC_UTF8_ARRAY and a.elems == [])
+
+    # Otherwise, the debug message is lifted from the GC string array.
+    saved = (definitions.DETERMINISTIC_PROFILE, definitions.random.randint)
+    definitions.DETERMINISTIC_PROFILE = False
+    definitions.random.randint = lambda a, b: 0
+    definitions.host_defined_transformation = lambda s: s
+    try:
+      for encoding, arr in [('utf8', array_new_fixed(GC_UTF8_ARRAY, [0x68, 0xc3, 0xa9])),
+                            ('utf16', array_new_fixed(GC_UTF16_ARRAY, [0x68, 0xe9])),
+                            ('latin1+utf16', array_new_fixed(GC_UTF16_ARRAY, [0x68, 0x113]))]:
+        [r] = canon_error_context_new(mk_gc_opts(encoding), arr)
+        [a] = canon_error_context_debug_message(mk_gc_opts('utf16'), r)
+        assert(a.elems == encode_utf16_code_units(inst.handles.get(r.index).debug_message[0]))
+        assert(inst.handles.get(r.index).debug_message[0] in ('h\u00e9', 'h\u0113'))
+    finally:
+      definitions.DETERMINISTIC_PROFILE, definitions.random.randint = saved
+      del definitions.host_defined_transformation
+    return []
+  lift_and_run(mk_opts(), inst, FuncType([], []), core_wasm, lambda: [], lambda _: ())
+
+def test_gc_waitables():
+  store = Store()
+  inst = ComponentInstance(store)
+  def core_wasm(args):
+    # With gc, waitable-set.{wait,poll} return the event code, waitable index
+    # and payload instead of storing the latter two into linear memory.
+    gc_opts = mk_gc_opts()
+    [s] = canon_waitable_set_new()
+    assert(canon_waitable_set_poll(gc_opts, s) == [EventCode.NONE, 0, 0])
+    async_gc_opts = mk_gc_opts()
+    async_gc_opts.async_ = True
+    stream_t = StreamType(U8Type())
+    src = array_new_fixed(gc_list_type(LiftLowerContext('lift', async_gc_opts, inst), U8Type()), [1, 2])
+    dst = array_new_fixed(gc_final_type(CoreArrayType(CoreFieldType('i8', mutable = True))), [0, 0])
+    for wait_or_poll in [canon_waitable_set_poll, canon_waitable_set_wait]:
+      r, w = unpack_new_ends(canon_stream_new(stream_t)[0])
+      assert(canon_waitable_join(r, s) == [])
+      assert(canon_stream_read(stream_t, async_gc_opts, r, dst, 0, 2) == [BLOCKED])
+      assert(canon_stream_write(stream_t, gc_opts, w, src, 0, 2) == [CopyResult.COMPLETED | (2 << 4)])
+      assert(wait_or_poll(gc_opts, s) == [EventCode.STREAM_READ, r, CopyResult.COMPLETED | (2 << 4)])
+      assert(canon_waitable_join(r, 0) == [])
+    expect_fail(lambda: canon_waitable_set_poll(gc_opts, r))
+    return []
+  lift_and_run(mk_opts(), inst, FuncType([], []), core_wasm, lambda: [], lambda _: ())
+
+def test_gc_anyref_reps():
+  store = Store()
+  inst = ComponentInstance(store)
+  dtor_args = None
+  def dtor(args):
+    nonlocal dtor_args
+    dtor_args = args
+    return []
+  rt = ResourceType(inst, ANYREF, dtor)
+  rep1 = struct_new(gc_struct_t('i32'), [1])
+  rep2 = struct_new(gc_struct_t('i32'), [2])
+
+  # resource.{new,rep,drop} with `gc` and a `(ref any)` rep.
+  def core_new_rep_drop(args):
+    [h] = canon_resource_new(rt, mk_gc_opts(), rep1)
+    assert(canon_resource_rep(rt, mk_gc_opts(), h) == [rep1])
+    assert(canon_resource_drop(rt, mk_gc_opts(), h) == [])
+    assert(dtor_args == [rep1])
+    return []
+  lift_and_run(mk_opts(), inst, FuncType([], []), core_new_rep_drop, lambda: [], lambda _: ())
+
+  # Borrows lowered into the defining component pass the `(ref any)` rep, both
+  # as a flat value and in GC heap storage.
+  def core_gc(args):
+    [r, rs] = args
+    assert(r is rep1)
+    assert(rs.elems[0] is rep1 and rs.elems[1] is rep2)
+    return []
+  ft = FuncType([BorrowType(rt), ListType(BorrowType(rt))], [])
+  cx = LiftLowerContext('lower', mk_gc_opts(), inst)
+  assert(flatten_functype(LiftLowerContext('lift', mk_gc_opts(), inst), ft).params ==
+         [ANYREF, CoreRefType(gc_list_type(cx, BorrowType(rt)))])
+  lift_and_run(mk_gc_opts(), inst, ft, core_gc, lambda: [rep1, [rep1, rep2]], lambda _: ())
+
+def test_gc_async():
+  store = Store()
+  producer_inst = ComponentInstance(store)
+  producer_opts = mk_gc_opts()
+  producer_opts.async_ = True
+  producer_ft = FuncType([StringType()], [StringType()], async_ = True)
+  big_t = TupleType([U8Type() for _ in range(17)])
+  big_ft = FuncType([], [big_t], async_ = True)
+
+  # A stackful async producer that blocks before returning.
+  fut = RacyBool(False)
+  def core_blocking_producer(args):
+    [a] = args
+    assert(a.t == GC_UTF8_ARRAY and a.elems == list(b'in'))
+    current_thread().wait_until(fut.is_set)
+    canon_task_return([StringType()], producer_opts, [array_new_fixed(GC_UTF8_ARRAY, list(b'out'))])
+    return []
+  blocking_producer = store.lift(core_blocking_producer, producer_ft, producer_opts, producer_inst)
+
+  # A producer that returns immediately.
+  def core_eager_producer(args):
+    canon_task_return([StringType()], producer_opts, [array_new_fixed(GC_UTF8_ARRAY, list(b'now'))])
+    return []
+  eager_producer = store.lift(core_eager_producer, producer_ft, producer_opts, producer_inst)
+
+  # A producer whose result has too many flat values, so task.return takes the
+  # result's storage type directly.
+  def core_big_producer(args):
+    pcx = LiftLowerContext('lift', producer_opts, producer_inst)
+    v = struct_new(gc_record_type(pcx, despecialize(big_t).fields), list(range(17)))
+    canon_task_return([big_t], producer_opts, [v])
+    return []
+  big_producer = store.lift(core_big_producer, big_ft, producer_opts, producer_inst)
+
+  consumer_inst = ComponentInstance(store)
+  consumer_ft = FuncType([], [StringType()], async_ = True)
+  lower_opts = mk_gc_opts()
+  lower_opts.async_ = True
+  cx = LiftLowerContext('lower', lower_opts, consumer_inst)
+  results = struct_new(gc_async_results_type(cx, StringType()), [None])
+  arg = array_new_fixed(GC_UTF8_ARRAY, list(b'in'))
+  st = None
+  step = 0
+
+  def consumer(args):
+    nonlocal st, step
+    [packed] = store.lower(blocking_producer, producer_ft, lower_opts, consumer_inst)([arg, results])
+    assert(packed & 0xf == Subtask.State.STARTED)
+    st = packed >> 4
+    assert(results.fields[0] is None)
+    [s] = canon_waitable_set_new()
+    assert(canon_waitable_join(st, s) == [])
+    fut.set()
+    return [CallbackCode.WAIT | (s << 4)]
+
+  def callback(args):
+    nonlocal step
+    [code, w, payload] = args
+    step += 1
+    match step:
+      case 1:
+        assert(code == EventCode.SUBTASK and w == st and payload == Subtask.State.RETURNED)
+        assert(results.fields[0].t == GC_UTF8_ARRAY and results.fields[0].elems == list(b'out'))
+        assert(canon_subtask_drop(st) == [])
+        return [CallbackCode.YIELD]
+      case 2:
+        assert([code, w, payload] == [EventCode.NONE, 0, 0])
+        assert(store.lower(eager_producer, producer_ft, lower_opts, consumer_inst)([arg, results]) ==
+               [Subtask.State.RETURNED])
+        assert(results.fields[0].elems == list(b'now'))
+        big_results = struct_new(gc_async_results_type(cx, big_t), [None])
+        assert(store.lower(big_producer, big_ft, lower_opts, consumer_inst)([big_results]) ==
+               [Subtask.State.RETURNED])
+        assert(big_results.fields[0].fields == list(range(17)))
+        canon_task_return([StringType()], consumer_opts, [array_new_fixed(GC_UTF8_ARRAY, list(b'done'))])
+        return [CallbackCode.EXIT]
+
+  consumer_opts = mk_gc_opts()
+  consumer_opts.async_ = True
+  consumer_opts.callback = callback
+  got = None
+  def on_resolve(result):
+    nonlocal got
+    [got] = result
+  lift_and_run(consumer_opts, consumer_inst, consumer_ft, consumer, lambda: [], on_resolve)
+  assert(step == 2)
+  assert(got == ('done', StringHint.UTF8, 4))
+
+def test_gc_post_return():
+  store = Store()
+  inst = ComponentInstance(store)
+  post_return_args = None
+  def post_return(args):
+    nonlocal post_return_args
+    post_return_args = args
+    return []
+  def core_wasm(args):
+    return [array_new_fixed(GC_UTF8_ARRAY, list(b'hi'))]
+  got = None
+  def on_resolve(results):
+    nonlocal got
+    [got] = results
+  ft = FuncType([], [StringType()])
+  lift_and_run(mk_gc_opts(post_return = post_return), inst, ft, core_wasm, lambda: [], on_resolve)
+  assert(got == ('hi', StringHint.UTF8, 2))
+  [a] = post_return_args
+  assert(a.t == GC_UTF8_ARRAY and a.elems == list(b'hi'))
+
+def test_gc_array_new():
+  store = Store()
+  inst = ComponentInstance(store)
+  i8s = gc_array_t('i8')
+  i16s = gc_array_t('i16')
+  f32s = gc_array_t('f32')
+  refs = gc_array_t(EXTERNREF)
+  def f():
+    src = array_new_fixed(i8s, [1, 2, 3, 4])
+    [a] = canon_array_new_array(i8s, i8s, src, 1, 2)
+    assert(a.t == i8s and a.elems == [2, 3])
+    [a] = canon_array_new_array(i8s, i8s, src, 4, 0)
+    assert(a.elems == [])
+    expect_fail(lambda: canon_array_new_array(i8s, i8s, src, 3, 2))
+    expect_fail(lambda: canon_array_new_array(i8s, i8s, None, 0, 0))
+
+    mem = MemInst(bytearray(b'\x01\x02\x03\x04\x00\x00\xc0\x3f'), 'i32')
+    [a] = canon_array_new_memory(i16s, mem, 1, 2)
+    assert(a.t == i16s and a.elems == [0x0302, 0x0004])
+    [a] = canon_array_new_memory(f32s, mem, 4, 1)
+    assert(a.elems == [1.5])
+    expect_fail(lambda: canon_array_new_memory(i16s, mem, 6, 2))
+
+    tbl = [object(), object(), object()]
+    [a] = canon_array_new_table(refs, tbl, 1, 2)
+    assert(a.t == refs and a.elems == tbl[1:])
+    expect_fail(lambda: canon_array_new_table(refs, tbl, 2, 2))
+  run_in_task(inst, f)
+
 test_roundtrips()
 test_trap_propagation()
 test_cross_component_realloc()
@@ -3233,5 +4209,20 @@ test_self_copy(F64Type())
 test_async_flat_params()
 test_threads()
 test_sync_threads()
+test_gc_flatten()
+test_gc_values()
+test_gc_reuse()
+test_gc_strings()
+test_gc_lift_traps()
+test_gc_handles()
+test_gc_streams()
+test_gc_futures()
+test_gc_stream_copy()
+test_gc_error_context()
+test_gc_waitables()
+test_gc_anyref_reps()
+test_gc_async()
+test_gc_post_return()
+test_gc_array_new()
 
 print("All tests passed")
