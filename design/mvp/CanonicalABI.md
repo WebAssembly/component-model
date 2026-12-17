@@ -2398,6 +2398,84 @@ def gc_async_results_type(cx, t):
   return gc_final_type(CoreStructType((field,)))
 ```
 
+## 🛸 GC Source Objects
+
+When possible, the GC object that a component model value was lifted from is
+reused when lowering that value again, rather than allocating a new GC object
+and copying the data into it. This does not risk establishing an out-of-band
+communication channel between the lifter and lowerer because the GC objects are
+immutable.
+
+Note that object reuse is observable by components: if, for example, a component
+calls another component's export `f: func(x: list<u8>) -> list<u8>` that is the
+identity function, the caller can use the `ref.eq` instruction to observe
+whether the `array` it gets back is the same `array` it passed in. Therefore,
+object reuse must be implemented; it's not an optional optimization.
+
+To support this reuse, we associated component model values that were lifted
+from GC objects with that source object, if any, so that it is available when
+lowering. Values that were not lifted from a GC object (such as those created by
+the host or lifted from linear memory or flat values) do not have an associated
+source object.
+```python
+@dataclass
+class GcSourceObject:
+  obj: GcStruct | GcArray
+  opts: LiftOptions
+
+class GcString(tuple): pass
+class GcList(list): pass
+class GcDict(dict): pass
+
+def with_source_object(cx, v, obj):
+  match v:
+    case tuple() : v = GcString(v)
+    case list()  : v = GcList(v)
+    case dict()  : v = GcDict(v)
+  v.source_object = GcSourceObject(obj, cx.opts)
+  return v
+```
+
+`can_reuse_source_object` determines whether a component model value's source
+object should be reused when lowering. The source object is reused only when
+* the lifter and lowerer are both using the GC ABI,
+* the lifter and lowerer are both using the same string encoding, if the value's
+  type contains a `string`, and
+* the object does not contain `own`, `borrow`, `future`, `stream`, or
+  `error-context` handles (because the lifter and lowerer have different handle
+  tables and different indices into those table).
+
+Because lowering is recursive, an outer GC object that can't be reused may still
+contain inner GC objects that can be. For example, when a `list<tuple<own<R>,
+list<u8>>>` is lowered, new `array` and `struct` objects are created for the
+outer `list` and the `tuple`s (since their types contains an `own`), but the
+original `list<u8>` `array`s are reused.
+
+Reusing a source object never needs to validate the object again because
+lifting already fully validated it, trapping if it was malformed (e.g., an
+out-of-range discriminant, an invalid `char` or `string`, or a `bool` other than
+`0` or `1`). Lowering skips only allocating a new object and copying the data
+into it.
+
+> Non-normative note: Lifting canonicalizes NaNs, while lowering a NaN may
+> produce any NaN (only the canonical NaN in the deterministic profile).
+> However, a reused object's `f32` and `f64` fields and elements keep the NaN
+> payloads that the lifting component wrote, which are not necessarily
+> canonical. Similarly, a reused `latin1+utf16` `string` may be an `(array i16)`
+> even when all of its code points could have been encoded as Latin-1.
+```python
+def can_reuse_source_object(cx, v, t):
+  src = getattr(v, 'source_object', None)
+  if src is None:
+    return False
+  if contains(t, lambda u: isinstance(u, OwnType | BorrowType | ErrorContextType | StreamType | FutureType)):
+    return False
+  if contains(t, lambda u: isinstance(u, StringType)) and src.opts.string_encoding != cx.opts.string_encoding:
+    return False
+  assert(ref_test(src.obj, gc_storage_type(cx, t)))
+  return True
+```
+
 ## Loading
 
 The `load` function defines how to read a value of a given value type `t`
@@ -3486,7 +3564,8 @@ code point elements. Compact `latin1+utf16`-encoded `string`s are passed as
 `(ref array)`s and are `ref.test`ed to be either an `(array i8)` of Latin-1 code
 points or an `(array i16)` of UTF-16 code points and then re-encoded
 appropriately. If, however, the given `(ref array)` is not one of those two
-types, then a trap is raised.
+types, then a trap is raised. The lifted `string` remembers the `array` as its
+source object (see `with_source_object` above).
 ```python
 def lift_gc_string(cx, arr) -> String:
   match cx.opts.string_encoding:
@@ -3517,7 +3596,7 @@ def lift_gc_string(cx, arr) -> String:
   except UnicodeError:
     trap()
 
-  return (s, hint, code_units)
+  return with_source_object(cx, (s, hint, code_units), arr)
 ```
 
 When lifting 🛸 `gc` lists, elements are lifted out of GC `array`s. If a
@@ -3526,7 +3605,8 @@ specified fixed-length, then a trap is raised. When the `array` elements have a
 defined byte size, then the sum or element sizes is compared to
 `MAX_LIST_BYTE_LENGTH`, and a trap is raised if the sum is greater than the
 maximum. Finally, each `array` element is lifted into a `list` element via
-`lift_gc_value`.
+`lift_gc_value`, and the lifted `list` remembers the `array` as its source
+object.
 ```python
 def lift_gc_list(cx, arr, elem_type, maybe_length):
   length = array_len(arr)
@@ -3541,7 +3621,7 @@ def lift_gc_list(cx, arr, elem_type, maybe_length):
   a = []
   for i in range(length):
     a.append(lift_gc_value(cx, array_get(arr, i), elem_type))
-  return a
+  return with_source_object(cx, a, arr)
 ```
 
 Records are lifted by recursively lifting their fields:
@@ -3598,8 +3678,9 @@ invalid). Then it is checked that the given `(ref $base)` is an instance of the
 `case_index`th `case`'s `struct` lowering (which is a subtype of `$base`) with
 `ref.test`, and a trap is raised if it is not. Then the `case` is lifted, along
 with its payload (if present), which is read via `struct.get` on the downcasted
-reference. 🛸 `gc` `enum`s are instead lifted from their integer `case` index,
-which is checked for validity (trapping if invalid).
+reference. The lifted `variant` remembers the `struct` as its source object.
+🛸 `gc` `enum`s are instead lifted from their integer `case` index, which is
+checked for validity (trapping if invalid).
 ```python
 def lift_gc_variant(cx, v, cases):
   case_index = struct_get(v, 0)
@@ -3607,8 +3688,10 @@ def lift_gc_variant(cx, v, cases):
   trap_if(not ref_test(v, CoreRefType(gc_variant_case_type(cx, cases, case_index))))
   c = cases[case_index]
   if c.t is None:
-    return { c.label: None }
-  return { c.label: lift_gc_value(cx, struct_get(v, 1), c.t) }
+    payload = None
+  else:
+    payload = lift_gc_value(cx, struct_get(v, 1), c.t)
+  return with_source_object(cx, { c.label: payload }, v)
 
 def lift_gc_enum(i, labels):
   trap_if(i >= len(labels))
@@ -3673,10 +3756,17 @@ be sign-extended via `lift_signed`.
 > integers out of packed fields and elements, but that optimization would
 > complicate this specification and reference implementation slightly, and the
 > reference implementation's goal is clarity not optimization.
+
+Unlike flat values and linear memory, where any nonzero `bool` is `true` and
+`flags` bits beyond the last label are ignored, `bool`s and `flags` in GC heap
+storage must be well-formed. A trap is raised if a `bool` is neither `0` nor
+`1`, or if a `flags` value has a bit set beyond its last label. This ensures
+that a reused source object (see `can_reuse_source_object` above) only ever
+contains the same `bool` and `flags` bits that a new lowering would contain.
 ```python
 def lift_gc_value(cx, v, t):
   match abi_despecialize(cx, t):
-    case BoolType()         : return convert_int_to_bool(v)
+    case BoolType()         : return lift_gc_bool(v)
     case U8Type()           : return v
     case S8Type()           : return lift_signed(v, 8)
     case U16Type()          : return v
@@ -3693,22 +3783,30 @@ def lift_gc_value(cx, v, t):
     case RecordType(fields) : return lift_gc_record(cx, v, fields)
     case EnumType(labels)   : return lift_gc_enum(v, labels)
     case VariantType(cases) : return lift_gc_variant(cx, v, cases)
-    case FlagsType(labels)  : return unpack_flags_from_int(v, labels)
+    case FlagsType(labels)  : return lift_gc_flags(v, labels)
     case BorrowType()       : return lift_borrow(cx, unbox_handle(cx.inst, v), t)
     case OwnType()          : return lift_own(cx, unbox_handle(cx.inst, v), t)
     case StreamType(t)      : return lift_stream(cx, v, t)
     case FutureType(t)      : return lift_future(cx, v, t)
     case ErrorContextType() : return lift_error_context(cx, unbox_handle(cx.inst, v))
+
+def lift_gc_bool(i):
+  trap_if(i > 1)
+  return bool(i)
+
+def lift_gc_flags(i, labels):
+  trap_if(i >= (1 << len(labels)))
+  return unpack_flags_from_int(i, labels)
 ```
 
 With 🛸 `gc`, `record`s are lifted from GC heap storage by recursively lifting
-their fields:
+their fields. The lifted `record` remembers the `struct` as its source object.
 ```python
 def lift_gc_record(cx, s, fields):
   record = {}
   for i,f in enumerate(fields):
     record[f.label] = lift_gc_value(cx, struct_get(s, i), f.t)
-  return record
+  return with_source_object(cx, record, s)
 ```
 
 ## Flat Lowering
@@ -3785,14 +3883,17 @@ def lower_flat_list(cx, v, elem_type, maybe_length):
     return [ptr, length]
 ```
 
-🛸 `gc` strings are lowered into new `array` objects. With the compact
-`latin1+utf16` encoding, if every character can be encoded in Latin-1, then an
-`(array i8)` of Latin-1 code points is returned; otherwise, an `(array i16)` of
-UTF-16 code points is returned. With the `utf8` encoding, an `(array i8)` of
-UTF-8 code points is returned. With the `utf16` encoding, an `(array i16)` of
-UTF-16 code points is returned.
+🛸 `gc` strings are lowered into their source object if it can be reused (see
+`can_reuse_source_object` above), and otherwise into new `array` objects. With
+the compact `latin1+utf16` encoding, if every character can be encoded in
+Latin-1, then a new `(array i8)` of Latin-1 code points is returned; otherwise,
+a new `(array i16)` of UTF-16 code points is returned. With the `utf8` encoding,
+a new `(array i8)` of UTF-8 code points is returned. With the `utf16` encoding,
+a new `(array i16)` of UTF-16 code points is returned.
 ```python
 def lower_gc_string(cx, v: String):
+  if can_reuse_source_object(cx, v, StringType()):
+    return v.source_object.obj
   src, _, _ = v
   match cx.opts.string_encoding:
     case 'utf8':
@@ -3810,10 +3911,13 @@ def encode_utf16_code_units(src):
 ```
 
 🛸 `gc` lists are lowered (regardless whether they have a fixed-length or not)
-to new `array` objects.
+to their source object if it can be reused, and otherwise to new `array`
+objects.
 ```python
 def lower_gc_list(cx, v, elem_type, maybe_length):
   assert(maybe_length is None or maybe_length == len(v))
+  if can_reuse_source_object(cx, v, ListType(elem_type, maybe_length)):
+    return v.source_object.obj
   elems = []
   for e in v:
     elems.append(lower_gc_value(cx, e, elem_type))
@@ -3858,11 +3962,14 @@ def lower_flat_variant(cx, v, cases):
     return [case_index] + payload
 ```
 
-With 🛸 `gc`, `variant`s are lowered into a new `struct` of that `case`'s
-`struct` type lowering and with its first field set to its `case`-index
-discriminant. `enum`s are lowered into their `case`-index integer directly.
+With 🛸 `gc`, `variant`s are lowered into their source object if it can be
+reused, and otherwise into a new `struct` of that `case`'s `struct` type
+lowering and with its first field set to its `case`-index discriminant. `enum`s
+are lowered into their `case`-index integer directly.
 ```python
 def lower_gc_variant(cx, v, cases):
+  if can_reuse_source_object(cx, v, VariantType(cases)):
+    return v.source_object.obj
   case_index, case_value = match_case(v, cases)
   fields = [case_index]
   c = cases[case_index]
@@ -3956,10 +4063,13 @@ def lower_gc_borrow(cx, rep_val, borrowt):
     return HandleRef(cx.inst, add_borrow(cx, rep_val, borrowt))
 ```
 
-With 🛸 `gc`, `record`s are recursively lowered a field at a time, and then a
+With 🛸 `gc`, `record`s are lowered into their source object if it can be
+reused. Otherwise, they are recursively lowered a field at a time, and then a
 new GC `struct` object is allocated with the lowered fields.
 ```python
 def lower_gc_record(cx, v, fields):
+  if can_reuse_source_object(cx, v, RecordType(fields)):
+    return v.source_object.obj
   vs = []
   for f in fields:
     vs.append(lower_gc_value(cx, v[f.label], f.t))

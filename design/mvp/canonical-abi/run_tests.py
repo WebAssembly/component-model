@@ -3453,6 +3453,123 @@ def test_gc_values():
           return []
         lift_and_run(mk_opts(), caller_inst, FuncType([], []), core_caller, lambda: [], lambda _: ())
 
+def test_gc_reuse():
+  # A GC-lowering caller calls a GC-lifted identity function. The objects that
+  # the caller passes are reused (rather than copied) by both the callee's
+  # lowering of its parameters and the caller's lowering of the results, unless
+  # the type contains a string and the two components' string encodings differ.
+  # The `inner` function, if given, picks an object nested in the caller's
+  # object that is always reused because its own type contains no strings.
+  big_tuple_t = TupleType([U32Type() for _ in range(16)] + [StringType()])
+  cases = [
+    (ListType(U8Type()), [1, 2, 3], False, None),
+    (ListType(F64Type()), [1.5], False, None),
+    (ListType(BoolType(), 2), [True, False], False, None),
+    (OptionType(TupleType([U32Type(), BoolType()])), {'some': mk_tup(1, True)}, False, None),
+    (ResultType(ListType(S8Type()), None), {'ok': [-1]}, False, None),
+    (ListType(FlagsType(['a', 'b'])), [{'a': True, 'b': False}], False, None),
+    (StringType(), mk_str("hé"), True, None),
+    (ListType(StringType()), [mk_str("a"), mk_str("b")], True, None),
+    (VariantType([CaseType('a', ListType(U16Type())), CaseType('b', StringType())]), {'a': [1]}, True,
+     lambda o: struct_get(o, 1)),
+    (ListType(TupleType([StringType(), ListType(U8Type())])), [{'0': mk_str("x"), '1': [1]}], True,
+     lambda o: struct_get(array_get(o, 0), 1)),
+    (big_tuple_t, mk_tup(*range(16), mk_str("big")), True, None),
+  ]
+  encodings = ['utf8', 'utf16', 'latin1+utf16']
+  for callee_encoding in encodings:
+    for caller_encoding in encodings:
+      for t, v, has_string, inner in cases:
+        reuse = not has_string or callee_encoding == caller_encoding
+        ft = FuncType([t], [t])
+        overflow = len(flatten_type(mk_gc_cx(), t)) > MAX_FLAT_PARAMS
+        received = None
+        def callee(args):
+          nonlocal received
+          if overflow:
+            [params] = args
+            received = struct_get(params, 0)
+          else:
+            [received] = args
+          return [received]
+        store = Store()
+        callee_inst = ComponentInstance(store)
+        func = store.lift(callee, ft, mk_gc_opts(callee_encoding), callee_inst)
+        caller_inst = ComponentInstance(store)
+        caller_opts = mk_gc_opts(caller_encoding)
+        def core_caller(args):
+          cx = LiftLowerContext('lower', caller_opts, caller_inst)
+          flat_args = lower_flat_values(cx, MAX_FLAT_PARAMS, [v], [t])
+          sent = struct_get(flat_args[0], 0) if overflow else flat_args[0]
+          [got] = store.lower(func, ft, caller_opts, caller_inst)(flat_args)
+          if (received is sent) != reuse or (got is sent) != reuse:
+            fail("test_gc_reuse({},{},{}) expected reuse == {}".format(callee_encoding, caller_encoding, t, reuse))
+          if inner is not None:
+            assert(inner(received) is inner(sent) and inner(got) is inner(sent))
+          if not equal_modulo_string_encoding(lift_gc_value(cx, got, t), v):
+            fail("test_gc_reuse({},{},{}) got wrong value".format(callee_encoding, caller_encoding, t))
+          return []
+        lift_and_run(mk_opts(), caller_inst, FuncType([], []), core_caller, lambda: [], lambda _: ())
+
+  # Values created by the host (or lifted from linear memory) have no source
+  # object and so are lowered into a new object every time, while a value lifted
+  # from a GC object is lowered into that same object every time.
+  cx = mk_gc_cx(direction = 'lower')
+  t = ListType(StringType())
+  v = [mk_str("a")]
+  a = lower_gc_value(cx, v, t)
+  assert(a is not lower_gc_value(cx, v, t))
+  lifted = lift_gc_value(mk_gc_cx(), a, t)
+  assert(lifted == v and lifted.source_object.obj is a)
+  assert(lower_gc_value(cx, lifted, t) is a and lower_gc_value(cx, lifted, t) is a)
+  assert(lower_gc_value(cx, lifted[0], StringType()) is array_get(a, 0))
+
+  # Types containing handles are never reused, since lowering a handle adds it
+  # to the lowering component's handle table, but objects nested inside them
+  # whose types do not contain handles are still reused.
+  store = Store()
+  rt = ResourceType(ComponentInstance(store), 'i32')
+  t = ListType(TupleType([OwnType(rt), ListType(U8Type())]))
+  ft = FuncType([t], [t])
+  received = None
+  def callee(args):
+    nonlocal received
+    [received] = args
+    return [received]
+  callee_inst = ComponentInstance(store)
+  opts = mk_gc_opts()
+  func = store.lift(callee, ft, opts, callee_inst)
+  caller_inst = ComponentInstance(store)
+  def core_caller(args):
+    cx = LiftLowerContext('lower', opts, caller_inst)
+    [h] = canon_resource_new(rt, opts, 42)
+    bs = array_new_fixed(gc_list_type(cx, U8Type()), [1, 2])
+    tup = struct_new(gc_storage_type(cx, t.t).heap_type, [h, bs])
+    sent = array_new_fixed(gc_list_type(cx, t.t), [tup])
+    [got] = store.lower(func, ft, opts, caller_inst)([sent])
+    assert(received is not sent and got is not sent and got is not received)
+    [rtup] = received.elems
+    assert(rtup is not tup and struct_get(rtup, 0) is not h and struct_get(rtup, 1) is bs)
+    [gtup] = got.elems
+    assert(gtup is not tup and gtup is not rtup and struct_get(gtup, 1) is bs)
+    assert(canon_resource_rep(rt, opts, struct_get(gtup, 0)) == [42])
+    return []
+  lift_and_run(mk_opts(), caller_inst, FuncType([], []), core_caller, lambda: [], lambda _: ())
+
+  # Stream elements read out of one component's array and written into
+  # another's are reused in the same way.
+  for src_encoding in encodings:
+    for dst_encoding in encodings:
+      src_cx = mk_gc_cx(src_encoding)
+      dst_cx = mk_gc_cx(dst_encoding, 'lower')
+      for t, v, has_string in [(StringType(), mk_str("ō"), True), (ListType(U8Type()), [7], False)]:
+        elems = [lower_gc_value(mk_gc_cx(src_encoding, 'lower'), v, t) for _ in range(2)]
+        src = ReadableGcBuffer(t, src_cx, elems, 0, 2)
+        dst_elems = [None, None]
+        WritableGcBuffer(t, dst_cx, dst_elems, 0, 2).write(src.read(2))
+        reuse = not has_string or src_encoding == dst_encoding
+        assert(all((d is e) == reuse for d,e in zip(dst_elems, elems)))
+
 def test_gc_strings():
   def lift(encoding, a):
     cx = mk_gc_cx(encoding)
@@ -3541,6 +3658,13 @@ def test_gc_lift_traps():
   rec = gc_variant_rec_type(cx, shape.cases)
   expect_trap(shape, struct_new(CoreDefType(rec, 1), [1]))
   expect_trap(shape, struct_new(CoreDefType(rec, 2), [2]))
+
+  # Bools in GC heap storage must be 0 or 1 and flags must not set bits beyond
+  # their labels, so that reusing a lifted object never passes along any bits
+  # that a fresh lowering would not have produced.
+  expect_trap(ListType(BoolType()), array_new_fixed(gc_list_type(cx, BoolType()), [0, 1, 2]))
+  flags = FlagsType(['a', 'b', 'c'])
+  expect_trap(ListType(flags), array_new_fixed(gc_list_type(cx, flags), [7, 8]))
 
   # Fixed-length lists must have the right length.
   t = ListType(U8Type(), 3)
@@ -4087,6 +4211,7 @@ test_threads()
 test_sync_threads()
 test_gc_flatten()
 test_gc_values()
+test_gc_reuse()
 test_gc_strings()
 test_gc_lift_traps()
 test_gc_handles()

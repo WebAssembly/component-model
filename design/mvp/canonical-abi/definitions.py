@@ -1567,6 +1567,36 @@ def gc_async_results_type(cx, t):
   field = CoreFieldType(nullable_type(gc_storage_type(cx, t)), mutable = True)
   return gc_final_type(CoreStructType((field,)))
 
+## 🛸 GC Source Objects
+
+@dataclass
+class GcSourceObject:
+  obj: GcStruct | GcArray
+  opts: LiftOptions
+
+class GcString(tuple): pass
+class GcList(list): pass
+class GcDict(dict): pass
+
+def with_source_object(cx, v, obj):
+  match v:
+    case tuple() : v = GcString(v)
+    case list()  : v = GcList(v)
+    case dict()  : v = GcDict(v)
+  v.source_object = GcSourceObject(obj, cx.opts)
+  return v
+
+def can_reuse_source_object(cx, v, t):
+  src = getattr(v, 'source_object', None)
+  if src is None:
+    return False
+  if contains(t, lambda u: isinstance(u, OwnType | BorrowType | ErrorContextType | StreamType | FutureType)):
+    return False
+  if contains(t, lambda u: isinstance(u, StringType)) and src.opts.string_encoding != cx.opts.string_encoding:
+    return False
+  assert(ref_test(src.obj, gc_storage_type(cx, t)))
+  return True
+
 ## Loading
 
 def load(cx, ptr, t):
@@ -2312,7 +2342,7 @@ def lift_gc_string(cx, arr) -> String:
   except UnicodeError:
     trap()
 
-  return (s, hint, code_units)
+  return with_source_object(cx, (s, hint, code_units), arr)
 
 def lift_gc_list(cx, arr, elem_type, maybe_length):
   length = array_len(arr)
@@ -2327,7 +2357,7 @@ def lift_gc_list(cx, arr, elem_type, maybe_length):
   a = []
   for i in range(length):
     a.append(lift_gc_value(cx, array_get(arr, i), elem_type))
-  return a
+  return with_source_object(cx, a, arr)
 
 def lift_flat_record(cx, vi, fields):
   record = {}
@@ -2372,8 +2402,10 @@ def lift_gc_variant(cx, v, cases):
   trap_if(not ref_test(v, CoreRefType(gc_variant_case_type(cx, cases, case_index))))
   c = cases[case_index]
   if c.t is None:
-    return { c.label: None }
-  return { c.label: lift_gc_value(cx, struct_get(v, 1), c.t) }
+    payload = None
+  else:
+    payload = lift_gc_value(cx, struct_get(v, 1), c.t)
+  return with_source_object(cx, { c.label: payload }, v)
 
 def lift_gc_enum(i, labels):
   trap_if(i >= len(labels))
@@ -2405,7 +2437,7 @@ def unbox_handle(inst, r):
 
 def lift_gc_value(cx, v, t):
   match abi_despecialize(cx, t):
-    case BoolType()         : return convert_int_to_bool(v)
+    case BoolType()         : return lift_gc_bool(v)
     case U8Type()           : return v
     case S8Type()           : return lift_signed(v, 8)
     case U16Type()          : return v
@@ -2422,18 +2454,26 @@ def lift_gc_value(cx, v, t):
     case RecordType(fields) : return lift_gc_record(cx, v, fields)
     case EnumType(labels)   : return lift_gc_enum(v, labels)
     case VariantType(cases) : return lift_gc_variant(cx, v, cases)
-    case FlagsType(labels)  : return unpack_flags_from_int(v, labels)
+    case FlagsType(labels)  : return lift_gc_flags(v, labels)
     case BorrowType()       : return lift_borrow(cx, unbox_handle(cx.inst, v), t)
     case OwnType()          : return lift_own(cx, unbox_handle(cx.inst, v), t)
     case StreamType(t)      : return lift_stream(cx, v, t)
     case FutureType(t)      : return lift_future(cx, v, t)
     case ErrorContextType() : return lift_error_context(cx, unbox_handle(cx.inst, v))
 
+def lift_gc_bool(i):
+  trap_if(i > 1)
+  return bool(i)
+
+def lift_gc_flags(i, labels):
+  trap_if(i >= (1 << len(labels)))
+  return unpack_flags_from_int(i, labels)
+
 def lift_gc_record(cx, s, fields):
   record = {}
   for i,f in enumerate(fields):
     record[f.label] = lift_gc_value(cx, struct_get(s, i), f.t)
-  return record
+  return with_source_object(cx, record, s)
 
 ## Flat Lowering
 
@@ -2492,6 +2532,8 @@ def lower_flat_list(cx, v, elem_type, maybe_length):
     return [ptr, length]
 
 def lower_gc_string(cx, v: String):
+  if can_reuse_source_object(cx, v, StringType()):
+    return v.source_object.obj
   src, _, _ = v
   match cx.opts.string_encoding:
     case 'utf8':
@@ -2509,6 +2551,8 @@ def encode_utf16_code_units(src):
 
 def lower_gc_list(cx, v, elem_type, maybe_length):
   assert(maybe_length is None or maybe_length == len(v))
+  if can_reuse_source_object(cx, v, ListType(elem_type, maybe_length)):
+    return v.source_object.obj
   elems = []
   for e in v:
     elems.append(lower_gc_value(cx, e, elem_type))
@@ -2545,6 +2589,8 @@ def lower_flat_variant(cx, v, cases):
     return [case_index] + payload
 
 def lower_gc_variant(cx, v, cases):
+  if can_reuse_source_object(cx, v, VariantType(cases)):
+    return v.source_object.obj
   case_index, case_value = match_case(v, cases)
   fields = [case_index]
   c = cases[case_index]
@@ -2608,6 +2654,8 @@ def lower_gc_borrow(cx, rep_val, borrowt):
     return HandleRef(cx.inst, add_borrow(cx, rep_val, borrowt))
 
 def lower_gc_record(cx, v, fields):
+  if can_reuse_source_object(cx, v, RecordType(fields)):
+    return v.source_object.obj
   vs = []
   for f in fields:
     vs.append(lower_gc_value(cx, v[f.label], f.t))
