@@ -361,32 +361,9 @@ canon    ::= 0x00 0x00 f:<core:funcidx> opts:<opts> ft:<typeidx> => (canon lift 
            | 0x43 dst:<core:typeidx> src:<core:typeidx>          => (canon array.new-array dst src (core func)) 🛸
            | 0x44 dst:<core:typeidx> src:<core:memoryidx>        => (canon array.new-memory dst src (core func)) 🛸
            | 0x45 dst:<core:typeidx> src:<core:tableidx>         => (canon array.new-table dst src (core func)) 🛸
-           | 0x46 rt:<typeidx>                                   => (canon gc.resource.new rt (core func)) 🛸
-           | 0x47 rt:<typeidx>                                   => (canon gc.resource.drop rt (core func)) 🛸
-           | 0x48 rt:<typeidx>                                   => (canon gc.resource.rep rt (core func)) 🛸
-           | 0x49 t:<typeidx>                                    => (canon gc.stream.new t (core func)) 🛸
-           | 0x4a t:<typeidx> async?:<async?>                    => (canon gc.stream.cancel-read t async? (core func)) 🛸
-           | 0x4b t:<typeidx> async?:<async?>                    => (canon gc.stream.cancel-write t async? (core func)) 🛸
-           | 0x4c t:<typeidx>                                    => (canon gc.stream.drop-readable t (core func)) 🛸
-           | 0x4d t:<typeidx>                                    => (canon gc.stream.drop-writable t (core func)) 🛸
-           | 0x4e t:<typeidx>                                    => (canon gc.stream.forward t (core func)) 🛸
-           | 0x4f t:<typeidx>                                    => (canon gc.future.new t (core func)) 🛸
-           | 0x50 t:<typeidx> async?:<async?>                    => (canon gc.future.cancel-read t async? (core func)) 🛸
-           | 0x51 t:<typeidx> async?:<async?>                    => (canon gc.future.cancel-write t async? (core func)) 🛸
-           | 0x52 t:<typeidx>                                    => (canon gc.future.drop-readable t (core func)) 🛸
-           | 0x53 t:<typeidx>                                    => (canon gc.future.drop-writable t (core func)) 🛸
-           | 0x54 t:<typeidx>                                    => (canon gc.future.forward t (core func)) 🛸
-           | 0x55                                                => (canon gc.error-context.drop (core func)) 🛸
-           | 0x56                                                => (canon gc.waitable-set.new (core func)) 🛸
-           | 0x57                                                => (canon gc.waitable-set.wait (core func)) 🛸
-           | 0x58                                                => (canon gc.waitable-set.poll (core func)) 🛸
-           | 0x59                                                => (canon gc.waitable-set.drop (core func)) 🛸
-           | 0x5a                                                => (canon gc.waitable.join (core func)) 🛸
-           | 0x5b async?:<async?>                                => (canon gc.subtask.cancel async? (core func)) 🛸
-           | 0x5c                                                => (canon gc.subtask.drop (core func)) 🛸
-           | 0x5d                                                => (canon gc.handle-ref.index (core func)) 🛸
-           | 0x5e                                                => (canon gc.handle-ref.new (core func)) 🛸
-           | 0x5f                                                => (canon gc.handle-ref.get (core func)) 🛸
+           | 0x46                                                => (canon waitable-set.wait gc (core func)) 🛸
+           | 0x47                                                => (canon waitable-set.poll gc (core func)) 🛸
+           | 0x48 opts:<opts> c:<canon>                          => add-opts(opts, c) 🛸
 async?   ::= 0x00                                                =>
            | 0x01                                                => async
 sh?      ::= 0x00                                                =>
@@ -412,9 +389,15 @@ Notes:
   For all other values, the default value is "none".
 * Validation of the individual canonical definitions is described in
   [`CanonicalABI.md`](CanonicalABI.md#canonical-definitions).
-* 🛸 The `gc.*` canonical definitions only exist because the associated non-GC
-  definitions do not take `<opts>`; the definitions that do take `<opts>` use
-  the `gc` `canonopt` to switch to the GC mode instead.
+* 🛸 The `0x48` prefix adds `opts` to a canonical definition `c` whose binary
+  encoding does not otherwise contain `<opts>`: `add-opts(opts, c)` is `c` with
+  `opts` inserted after its type immediates (e.g., `0x48 0x01 0x08 0x02 rt`
+  decodes to `(canon resource.new rt gc (core func))`). Validation requires `c`
+  to be `resource.new`, `resource.drop`, `resource.rep` or `error-context.drop`
+  and `opts` to contain exactly `gc`.
+* 🛸 `waitable-set.wait` and `waitable-set.poll` encode their `memory` immediate
+  directly rather than via `<opts>`, so their `gc` variants use dedicated
+  opcodes instead of the `0x48` prefix.
 
 
 ## 🪙 Start Definitions

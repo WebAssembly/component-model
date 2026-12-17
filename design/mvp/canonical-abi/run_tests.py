@@ -645,31 +645,31 @@ def test_handles():
     h1 = args[0]
     h2 = args[1]
     h3 = args[2]
-    assert((canon_resource_rep(rt, h1))[0] == 42)
-    assert((canon_resource_rep(rt, h2))[0] == 43)
-    assert((canon_resource_rep(rt, h3))[0] == 44)
+    assert((canon_resource_rep(rt, mk_opts(), h1))[0] == 42)
+    assert((canon_resource_rep(rt, mk_opts(), h2))[0] == 43)
+    assert((canon_resource_rep(rt, mk_opts(), h3))[0] == 44)
 
     results = store.lower(host_func_inst, host_ft, opts, inst)([h1, h3])
     assert(len(results) == 1)
     assert(results[0] == 4)
     h4 = results[0]
-    assert((canon_resource_rep(rt, h4))[0] == 45)
+    assert((canon_resource_rep(rt, mk_opts(), h4))[0] == 45)
 
     dtor_value = None
-    [] = canon_resource_drop(rt, h1)
+    [] = canon_resource_drop(rt, mk_opts(), h1)
     assert(dtor_value == 42)
     assert(len(inst.handles.array) == 5)
     assert(inst.handles.array[h1] is None)
     assert(len(inst.handles.free) == 1)
 
-    h = (canon_resource_new(rt, 46))[0]
+    h = (canon_resource_new(rt, mk_opts(), 46))[0]
     assert(h == h1)
     assert(len(inst.handles.array) == 5)
     assert(inst.handles.array[h] is not None)
     assert(len(inst.handles.free) == 0)
 
     dtor_value = None
-    [] = canon_resource_drop(rt, h3)
+    [] = canon_resource_drop(rt, mk_opts(), h3)
     assert(dtor_value is None)
     assert(len(inst.handles.array) == 5)
     assert(inst.handles.array[h3] is None)
@@ -755,7 +755,7 @@ def test_i64_borrows():
     assert(other_heap.memory[ptr+12] == 8)
     for h,rep in zip([h0, h1, h2], reps):
       assert(other_inst.handles.get(h).rep_val == rep)
-      [] = canon_resource_drop(rt, h)
+      [] = canon_resource_drop(rt, mk_opts(), h)
     return []
   lift_and_run(other_opts, other_inst, ft, core_other, on_start, lambda _: ())
 
@@ -831,21 +831,21 @@ def test_async_to_async():
     fut1_1.set()
 
     [waitretp] = consumer_heap.realloc([0, 0, 8, 4])
-    [event] = canon_waitable_set_wait(MemInst(consumer_heap.memory, 'i32'), seti, waitretp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_heap.memory, 'i32')), seti, waitretp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_heap.memory[waitretp] == subi1)
     assert(consumer_heap.memory[waitretp+4] == Subtask.State.RETURNED)
     [] = canon_subtask_drop(subi1)
     fut1_2.set()
 
-    [event] = canon_waitable_set_wait(MemInst(consumer_heap.memory, 'i32'), seti, waitretp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_heap.memory, 'i32')), seti, waitretp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_heap.memory[waitretp] == subi2)
     assert(consumer_heap.memory[waitretp+4] == Subtask.State.STARTED)
     assert(consumer_heap.memory[retp] == 13)
     fut2.set()
 
-    [event] = canon_waitable_set_wait(MemInst(consumer_heap.memory, 'i32'), seti, waitretp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_heap.memory, 'i32')), seti, waitretp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_heap.memory[waitretp] == subi2)
     assert(consumer_heap.memory[waitretp+4] == Subtask.State.RETURNED)
@@ -1066,7 +1066,7 @@ def test_callback_interleaving():
     assert(ret == CopyResult.COMPLETED)
 
     retp = 0
-    [event] = canon_waitable_set_wait(MemInst(consumer_mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_mem, 'i32')), seti, retp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_mem[retp+0] == subi2)
     assert(consumer_mem[retp+4] == Subtask.State.STARTED)
@@ -1077,14 +1077,14 @@ def test_callback_interleaving():
     for i in range(10):
       canon_thread_yield()
       retp = 0
-      [ret] = canon_waitable_set_poll(MemInst(consumer_mem, 'i32'), seti, retp)
+      [ret] = canon_waitable_set_poll(mk_opts(MemInst(consumer_mem, 'i32')), seti, retp)
       assert(ret == EventCode.NONE)
 
     [ret] = canon_future_write(FutureType(None), consumer_opts, wfut21, 0xdeadbeef)
     assert(ret == CopyResult.COMPLETED)
 
     retp = 0
-    [event] = canon_waitable_set_wait(MemInst(consumer_mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_mem, 'i32')), seti, retp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_mem[retp+0] == subi1)
     assert(consumer_mem[retp+4] == Subtask.State.RETURNED)
@@ -1097,14 +1097,14 @@ def test_callback_interleaving():
     for i in range(10):
       canon_thread_yield()
       retp = 0
-      [ret] = canon_waitable_set_poll(MemInst(consumer_mem, 'i32'), seti, retp)
+      [ret] = canon_waitable_set_poll(mk_opts(MemInst(consumer_mem, 'i32')), seti, retp)
       assert(ret == EventCode.NONE)
 
     [ret] = canon_future_write(FutureType(None), consumer_opts, wfut13, 0xdeadbeef)
     assert(ret == CopyResult.COMPLETED)
 
     retp = 0
-    [event] = canon_waitable_set_wait(MemInst(consumer_mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_mem, 'i32')), seti, retp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_mem[retp+0] == subi2)
     assert(consumer_mem[retp+4] == Subtask.State.RETURNED)
@@ -1121,7 +1121,7 @@ def test_callback_interleaving():
     assert(ret == CopyResult.COMPLETED)
 
     retp = 0
-    [event] = canon_waitable_set_wait(MemInst(consumer_mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_mem, 'i32')), seti, retp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_mem[retp+0] == subi3)
     assert(consumer_mem[retp+4] == Subtask.State.RETURNED)
@@ -1179,7 +1179,7 @@ def test_sync_ignores_backpressure():
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(subi, seti)
     retp3 = 12
-    [event] = canon_waitable_set_wait(MemInst(caller_mem, 'i32'), seti, retp3)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(caller_mem, 'i32')), seti, retp3)
     assert(event == EventCode.SUBTASK)
     assert(caller_mem[retp3+0] == subi)
     assert(caller_mem[retp3+4] == Subtask.State.RETURNED)
@@ -1245,7 +1245,7 @@ def test_async_to_sync():
     while remain:
       canon_thread_yield()
       retp = 8
-      [event] = canon_waitable_set_poll(MemInst(consumer_heap.memory, 'i32'), seti, retp)
+      [event] = canon_waitable_set_poll(mk_opts(MemInst(consumer_heap.memory, 'i32')), seti, retp)
       if event == EventCode.NONE:
         continue
       assert(event == EventCode.SUBTASK)
@@ -1330,7 +1330,7 @@ def test_async_backpressure():
     remain = [subi1, subi2]
     while remain:
       retp = 8
-      [event] = canon_waitable_set_wait(MemInst(consumer_heap.memory, 'i32'), seti, retp)
+      [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_heap.memory, 'i32')), seti, retp)
       assert(event == EventCode.SUBTASK)
       assert(consumer_heap.memory[retp+4] == Subtask.State.RETURNED)
       subi = consumer_heap.memory[retp]
@@ -1396,14 +1396,14 @@ def test_sync_using_wait():
     fut1.set()
 
     [retp] = consumer_heap.realloc([0,0,8,4])
-    [event] = canon_waitable_set_wait(MemInst(consumer_heap.memory, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_heap.memory, 'i32')), seti, retp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_heap.memory[retp] == subi1)
     assert(consumer_heap.memory[retp+4] == Subtask.State.RETURNED)
 
     fut2.set()
 
-    [event] = canon_waitable_set_wait(MemInst(consumer_heap.memory, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(consumer_heap.memory, 'i32')), seti, retp)
     assert(event == EventCode.SUBTASK)
     assert(consumer_heap.memory[retp] == subi2)
     assert(consumer_heap.memory[retp+4] == Subtask.State.RETURNED)
@@ -1697,7 +1697,7 @@ def test_async_stream_ops():
     retp = 16
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(rsi1, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp) ##
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp) ##
     assert(event == EventCode.STREAM_READ)
     assert(mem[retp+0] == rsi1)
     result,n = unpack_result(mem[retp+4])
@@ -1713,7 +1713,7 @@ def test_async_stream_ops():
     assert(ret == definitions.BLOCKED)
     host_reader.set_remain(100)
     [] = canon_waitable_join(wsi3, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_WRITE)
     assert(mem[retp+0] == wsi3)
     result,n = unpack_result(mem[retp+4])
@@ -1725,7 +1725,7 @@ def test_async_stream_ops():
     assert(ret == definitions.BLOCKED)
     host_reader2.set_remain(100)
     [] = canon_waitable_join(wsi2, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_WRITE)
     assert(mem[retp+0] == wsi2)
     result,n = unpack_result(mem[retp+4])
@@ -1744,7 +1744,7 @@ def test_async_stream_ops():
     [ret] = canon_stream_read(StreamType(U8Type()), opts, rsi4, 0, 4)
     assert(ret == definitions.BLOCKED)
     [] = canon_waitable_join(rsi4, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_READ)
     assert(mem[retp+0] == rsi4)
     [] = canon_waitable_join(rsi4, 0)
@@ -1848,7 +1848,7 @@ def test_forward():
     assert(mem[8:12] == b'\x05\x06\x07\x08')
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(rsi2, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, 16)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, 16)
     assert(event == EventCode.STREAM_READ)
     assert(mem[16] == rsi2)
     result,n = unpack_result(mem[20])
@@ -1971,7 +1971,7 @@ def test_host_partial_reads_writes():
 
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(rsi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_READ)
     assert(mem[retp+0] == rsi)
     result,n = unpack_result(mem[retp+4])
@@ -1992,7 +1992,7 @@ def test_host_partial_reads_writes():
     assert(ret == definitions.BLOCKED)
     host_reader.set_remain(4)
     [] = canon_waitable_join(wsi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_WRITE)
     assert(mem[retp+0] == wsi)
     result,n = unpack_result(mem[retp+4])
@@ -2053,7 +2053,7 @@ def test_wasm_to_wasm_stream():
     retp = 16
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(wsi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem1, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem1, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_WRITE)
     assert(mem1[retp+0] == wsi)
     result,n = unpack_result(mem1[retp+4])
@@ -2064,7 +2064,7 @@ def test_wasm_to_wasm_stream():
 
     fut4.set()
 
-    [event] = canon_waitable_set_wait(MemInst(mem1, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem1, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_WRITE)
     assert(mem1[retp+0] == wsi)
     assert(mem1[retp+4] == 0)
@@ -2075,7 +2075,7 @@ def test_wasm_to_wasm_stream():
     [errctxi] = canon_error_context_new(opts1, 0, 0)
     [] = canon_stream_drop_writable(StreamType(U8Type()), wsi)
     [] = canon_waitable_set_drop(seti)
-    [] = canon_error_context_drop(errctxi)
+    [] = canon_error_context_drop(mk_opts(), errctxi)
     return []
 
   func1 = store.lift(core_func1, ft1, opts1, inst1)
@@ -2103,7 +2103,7 @@ def test_wasm_to_wasm_stream():
 
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(rsi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem2, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem2, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_READ)
     assert(mem2[retp+0] == rsi)
     result,n = unpack_result(mem2[retp+4])
@@ -2131,7 +2131,7 @@ def test_wasm_to_wasm_stream():
     [ret] = canon_stream_read(StreamType(U8Type()), opts2, rsi, 0, 0)
     assert(ret == definitions.BLOCKED)
 
-    [event] = canon_waitable_set_wait(MemInst(mem2, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem2, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_READ)
     assert(mem2[retp+0] == rsi)
     p2 = int.from_bytes(mem2[retp+4 : retp+8], 'little', signed=False)
@@ -2178,7 +2178,7 @@ def test_wasm_to_wasm_stream_empty():
     retp = 16
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(wsi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem1, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem1, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_WRITE)
     assert(mem1[retp+0] == wsi)
     result,n = unpack_result(mem1[retp+4])
@@ -2188,7 +2188,7 @@ def test_wasm_to_wasm_stream_empty():
 
     [errctxi] = canon_error_context_new(opts1, 0, 0)
     [] = canon_stream_drop_writable(StreamType(None), wsi)
-    [] = canon_error_context_drop(errctxi)
+    [] = canon_error_context_drop(mk_opts(), errctxi)
     return []
 
   func1 = store.lift(core_func1, ft1, opts1, inst1)
@@ -2216,7 +2216,7 @@ def test_wasm_to_wasm_stream_empty():
 
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(rsi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem2, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem2, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_READ)
     assert(mem2[retp+0] == rsi)
     result,n = unpack_result(mem2[retp+4])
@@ -2382,7 +2382,7 @@ def test_futures():
 
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(rfi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.FUTURE_READ)
     assert(mem[retp+0] == rfi)
     assert(mem[retp+4] == CopyResult.COMPLETED)
@@ -2450,7 +2450,7 @@ def test_future_drop_readable_with_pending_write():
     retp = 16
     [seti] = canon_waitable_set_new()
     [] = canon_waitable_join(wfi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.FUTURE_WRITE)
     assert(mem[retp+0] == wfi)
     assert(mem[retp+4] == CopyResult.DROPPED)
@@ -2488,12 +2488,12 @@ def test_stream_drop_both_ends_while_idle():
     rsi,wsi = unpack_new_ends(packed)
     [] = canon_waitable_join(rsi, seti)
     [] = canon_stream_drop_writable(stream_t, wsi)
-    [event] = canon_waitable_set_poll(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_poll(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.STREAM_READ)
     assert(mem[retp+0] == rsi)
     result,n = unpack_result(mem[retp+4])
     assert(n == 0 and result == CopyResult.DROPPED)
-    [event] = canon_waitable_set_poll(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_poll(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.NONE)
     expect_fail(lambda: canon_stream_read(stream_t, opts, rsi, 0, 4))
     [] = canon_waitable_join(rsi, 0)
@@ -2505,7 +2505,7 @@ def test_stream_drop_both_ends_while_idle():
     rfi,wfi = unpack_new_ends(packed)
     [] = canon_waitable_join(wfi, seti)
     [] = canon_future_drop_readable(future_t, rfi)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, retp)
     assert(event == EventCode.FUTURE_WRITE)
     assert(mem[retp+0] == wfi)
     assert(mem[retp+4] == CopyResult.DROPPED)
@@ -2621,7 +2621,7 @@ def test_cancel_subtask():
     [event,p1,p2] = args
     assert(event == EventCode.TASK_CANCELLED and p1 == 0 and p2 == 0)
     [si] = canon_context_get('i32', 0)
-    [event] = canon_waitable_set_poll(callee_mem, si, 0)
+    [event] = canon_waitable_set_poll(mk_opts(callee_mem), si, 0)
     assert(event == EventCode.NONE)
     [] = canon_task_cancel()
     return [CallbackCode.EXIT]
@@ -2718,7 +2718,7 @@ def test_cancel_subtask():
     assert(ret == definitions.BLOCKED)
     assert(caller_heap.memory[0] == 13)
     [] = canon_waitable_join(subi3, seti)
-    [ret] = canon_waitable_set_wait(caller_mem, seti, retp)
+    [ret] = canon_waitable_set_wait(mk_opts(caller_mem), seti, retp)
     assert(ret == EventCode.SUBTASK)
     assert(caller_heap.memory[retp+0] == subi3)
     assert(caller_heap.memory[retp+4] == Subtask.State.RETURNED)
@@ -2736,7 +2736,7 @@ def test_cancel_subtask():
     assert(ret == definitions.BLOCKED)
     assert(caller_heap.memory[0] == 13)
     [] = canon_waitable_join(subi4, seti)
-    [ret] = canon_waitable_set_wait(caller_mem, seti, retp)
+    [ret] = canon_waitable_set_wait(mk_opts(caller_mem), seti, retp)
     assert(ret == EventCode.SUBTASK)
     assert(caller_heap.memory[retp+0] == subi4)
     assert(caller_heap.memory[retp+4] == Subtask.State.CANCELLED_BEFORE_RETURNED)
@@ -2789,7 +2789,7 @@ def test_cancel_subtask():
       assert(ret == definitions.BLOCKED)
       assert(caller_heap.memory[0] == 13)
       [] = canon_waitable_join(subi, seti)
-      [ret] = canon_waitable_set_wait(caller_mem, seti, retp)
+      [ret] = canon_waitable_set_wait(mk_opts(caller_mem), seti, retp)
       assert(ret == EventCode.SUBTASK)
       assert(caller_heap.memory[retp+0] == subi)
       assert(caller_heap.memory[retp+4] == cancelled_state)
@@ -2797,7 +2797,7 @@ def test_cancel_subtask():
       assert(caller_heap.memory[4] == 45)
       [] = canon_subtask_drop(subi)
       [] = canon_waitable_join(subi_hog, seti)
-      [ret] = canon_waitable_set_wait(caller_mem, seti, retp)
+      [ret] = canon_waitable_set_wait(mk_opts(caller_mem), seti, retp)
       assert(ret == EventCode.SUBTASK)
       assert(caller_heap.memory[retp+0] == subi_hog)
       assert(caller_heap.memory[retp+4] == Subtask.State.RETURNED)
@@ -2815,7 +2815,7 @@ def test_cancel_subtask():
     assert(caller_heap.memory[0] == 13)
     host_fut1.set()
     [] = canon_waitable_join(subi, seti)
-    [event] = canon_waitable_set_wait(caller_mem, seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(caller_mem), seti, retp)
     assert(event == EventCode.SUBTASK)
     assert(caller_heap.memory[retp+0] == subi)
     assert(caller_heap.memory[retp+4] == Subtask.State.CANCELLED_BEFORE_RETURNED)
@@ -2833,7 +2833,7 @@ def test_cancel_subtask():
     assert(caller_heap.memory[0] == 13)
     host_fut2.set()
     [] = canon_waitable_join(subi, seti)
-    [event] = canon_waitable_set_wait(caller_mem, seti, retp)
+    [event] = canon_waitable_set_wait(mk_opts(caller_mem), seti, retp)
     assert(event == EventCode.SUBTASK)
     assert(caller_heap.memory[retp+0] == subi)
     assert(caller_heap.memory[retp+4] == Subtask.State.RETURNED)
@@ -2880,7 +2880,7 @@ def test_self_copy(elemt):
     [] = canon_future_drop_readable(FutureType(elemt), rfi)
 
     [] = canon_waitable_join(wfi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, 0)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, 0)
     assert(event == EventCode.FUTURE_WRITE)
     assert(mem[0] == wfi)
     assert(mem[4] == CopyResult.COMPLETED)
@@ -2900,7 +2900,7 @@ def test_self_copy(elemt):
     [] = canon_stream_drop_readable(StreamType(elemt), rsi)
 
     [] = canon_waitable_join(wsi, seti)
-    [event] = canon_waitable_set_wait(MemInst(mem, 'i32'), seti, 0)
+    [event] = canon_waitable_set_wait(mk_opts(MemInst(mem, 'i32')), seti, 0)
     assert(event == EventCode.STREAM_WRITE)
     assert(mem[0] == wsi)
     result,n = unpack_result(mem[4])
@@ -3115,7 +3115,7 @@ def test_sync_threads():
     [] = canon_thread_resume_later(threadi4_2)
     nonlocal wsi
     [wsi] = canon_waitable_set_new()
-    [event] = canon_waitable_set_wait(opts.memory, wsi, 0)
+    [event] = canon_waitable_set_wait(mk_opts(opts.memory), wsi, 0)
     assert(event == EventCode.FUTURE_READ)
     [] = canon_thread_resume_later(threadi5_1)
     return []
@@ -3302,17 +3302,18 @@ def test_gc_flatten():
   got = flat(FuncType([ListType(U8Type(), 3)], []))
   assert(got == CoreFuncType([CoreRefType(gc_array_t('i8'))], []))
 
-  # Handles, streams and futures are externrefs.
+  # Handles and error contexts are externrefs, while streams and futures are
+  # `i32` indices.
   store = Store()
   impl_inst = ComponentInstance(store)
   other_inst = ComponentInstance(store)
   rt = ResourceType(impl_inst, 'i64')
   ft = FuncType([OwnType(rt), BorrowType(rt), FutureType(BoolType()), StreamType(U32Type()), ErrorContextType()], [])
-  assert(flat(ft, 'lift', inst = other_inst) == CoreFuncType(5 * [EXTERNREF], []))
-  assert(flat(ft, 'lower', inst = other_inst) == CoreFuncType(5 * [EXTERNREF], []))
-  assert(flat(ft, 'lower', inst = impl_inst) == CoreFuncType(5 * [EXTERNREF], []))
+  assert(flat(ft, 'lift', inst = other_inst) == CoreFuncType(2 * [EXTERNREF] + 2 * ['i32'] + [EXTERNREF], []))
+  assert(flat(ft, 'lower', inst = other_inst) == CoreFuncType(2 * [EXTERNREF] + 2 * ['i32'] + [EXTERNREF], []))
+  assert(flat(ft, 'lower', inst = impl_inst) == CoreFuncType(2 * [EXTERNREF] + 2 * ['i32'] + [EXTERNREF], []))
   # ... except borrows lowered into the resource's defining component.
-  assert(flat(ft, 'lift', inst = impl_inst) == CoreFuncType([EXTERNREF, 'i64'] + 3 * [EXTERNREF], []))
+  assert(flat(ft, 'lift', inst = impl_inst) == CoreFuncType([EXTERNREF, 'i64'] + 2 * ['i32'] + [EXTERNREF], []))
 
   # Too many flat params are passed as a single struct of all the params.
   ft = FuncType([U8Type() for _ in range(17)], [])
@@ -3334,17 +3335,16 @@ def test_gc_flatten():
     cx.opts.async_ = True
     cx.opts.callback = callback
     return flatten_functype(cx, ft)
-  nullable_externref = CoreRefType('extern', nullable = True)
   ft = FuncType([U8Type() for _ in range(17)], [StringType()], async_ = True)
   params_t = CoreRefType(gc_struct_t(*(17 * ['i8'])))
-  assert(async_flat(ft, 'lift', callback = lambda _: None) == CoreFuncType([params_t], ['i32', nullable_externref]))
+  assert(async_flat(ft, 'lift', callback = lambda _: None) == CoreFuncType([params_t], ['i32']))
   assert(async_flat(ft, 'lift') == CoreFuncType([params_t], []))
   results_t = CoreRefType(gc_final_type(CoreStructType((CoreFieldType(CoreRefType(GC_UTF8_ARRAY, nullable = True), mutable = True),))))
-  assert(async_flat(ft, 'lower') == CoreFuncType([params_t, results_t], ['i32', nullable_externref]))
+  assert(async_flat(ft, 'lower') == CoreFuncType([params_t, results_t], ['i32']))
   ft = FuncType([U8Type() for _ in range(4)], [], async_ = True)
-  assert(async_flat(ft, 'lower') == CoreFuncType(4 * ['i32'], ['i32', nullable_externref]))
+  assert(async_flat(ft, 'lower') == CoreFuncType(4 * ['i32'], ['i32']))
   ft = FuncType([U8Type() for _ in range(5)], [], async_ = True)
-  assert(async_flat(ft, 'lower') == CoreFuncType([CoreRefType(gc_struct_t(*(5 * ['i8'])))], ['i32', nullable_externref]))
+  assert(async_flat(ft, 'lower') == CoreFuncType([CoreRefType(gc_struct_t(*(5 * ['i8'])))], ['i32']))
 
 def test_gc_values():
   big_tuple_t = TupleType([U32Type() for _ in range(16)] + [StringType()])
@@ -3566,20 +3566,20 @@ def test_gc_handles():
     nonlocal dtor_value
     [h1, h2] = args
     assert(isinstance(h1, HandleRef) and isinstance(h2, HandleRef))
-    assert(canon_gc_resource_rep(rt, h1) == [42])
-    assert(canon_gc_resource_rep(rt, h2) == [43])
+    assert(canon_resource_rep(rt, mk_gc_opts(), h1) == [42])
+    assert(canon_resource_rep(rt, mk_gc_opts(), h2) == [43])
     hs = array_new_fixed(gc_list_type(LiftLowerContext('lower', opts, inst), OwnType(rt)), [h2])
     [h3] = store.lower(host_func_inst, host_ft, opts, inst)([h1, hs])
     assert(isinstance(h3, HandleRef))
-    assert(canon_gc_resource_rep(rt, h3) == [45])
+    assert(canon_resource_rep(rt, mk_gc_opts(), h3) == [45])
     # h2 was moved to the callee, so its index was reused for h3 and h2 is stale.
     assert(h2.index == h3.index)
-    expect_fail(lambda: canon_gc_resource_rep(rt, h2))
-    expect_fail(lambda: canon_gc_resource_rep(rt, h2.index))
-    [h4] = canon_gc_resource_new(rt, 46)
+    expect_fail(lambda: canon_resource_rep(rt, mk_gc_opts(), h2))
+    expect_fail(lambda: canon_resource_rep(rt, mk_gc_opts(), h2.index))
+    [h4] = canon_resource_new(rt, mk_gc_opts(), 46)
     assert(isinstance(h4, HandleRef))
     dtor_value = None
-    assert(canon_gc_resource_drop(rt, h1) == [])
+    assert(canon_resource_drop(rt, mk_gc_opts(), h1) == [])
     assert(dtor_value == 42)
     return [h3, h4]
 
@@ -3604,36 +3604,28 @@ def test_gc_handles():
   lift_and_run(opts, inst, ft, core_wasm2, lambda: [7, [8, 9]], lambda _: ())
 
 def test_gc_streams():
+  # With gc, streams and futures are `i32` indices, both as flat values and in
+  # GC heap storage.
   store = Store()
   inst = ComponentInstance(store)
   stream_t = StreamType(U8Type())
   future_t = FutureType(U8Type())
+  sr, sw = new_stream(U8Type(), None)
+  fr, fw = new_future(U8Type(), None)
   def core_wasm(args):
-    packed = canon_stream_new(stream_t)[0]
-    ri, wi = unpack_new_ends(packed)
-    r = HandleRef(inst, ri)
-    assert(canon_gc_stream_drop_readable(stream_t, r) == [])
-    assert(canon_gc_stream_drop_writable(stream_t, HandleRef(inst, wi)) == [])
-    expect_fail(lambda: canon_gc_stream_drop_readable(stream_t, r))
-    packed = canon_future_new(future_t)[0]
-    ri, wi = unpack_new_ends(packed)
-    r = HandleRef(inst, ri)
-    assert(canon_gc_future_drop_readable(future_t, r) == [])
-    expect_fail(lambda: canon_gc_future_drop_readable(future_t, r))
-    expect_fail(lambda: canon_gc_future_drop_writable(future_t, wi))
-    [gc_r, gc_w] = canon_gc_stream_new(stream_t)
-    assert(isinstance(inst.handles.get(gc_w.index), WritableStreamEnd))
-    assert(isinstance(inst.handles.get(gc_r.index), ReadableStreamEnd))
-    assert(inst.handles.get(gc_w.index).other is inst.handles.get(gc_r.index))
-    assert(canon_gc_stream_drop_writable(stream_t, gc_w) == [])
-    assert(canon_gc_stream_drop_readable(stream_t, gc_r) == [])
-    [gc_r, gc_w] = canon_gc_future_new(future_t)
-    assert(isinstance(inst.handles.get(gc_w.index), WritableFutureEnd))
-    assert(isinstance(inst.handles.get(gc_r.index), ReadableFutureEnd))
-    assert(inst.handles.get(gc_w.index).other is inst.handles.get(gc_r.index))
-    assert(canon_gc_future_drop_readable(future_t, gc_r) == [])
-    return []
-  lift_and_run(mk_opts(), inst, FuncType([], []), core_wasm, lambda: [], lambda _: ())
+    [si, fs] = args
+    assert(isinstance(inst.handles.get(si), ReadableStreamEnd))
+    [fi] = fs.elems
+    assert(isinstance(inst.handles.get(fi), ReadableFutureEnd))
+    return [si, fs]
+  ft = FuncType([stream_t, ListType(future_t)], [TupleType([stream_t, ListType(future_t)])])
+  got = None
+  def on_resolve(results):
+    nonlocal got
+    [got] = results
+  lift_and_run(mk_gc_opts(), inst, ft, core_wasm, lambda: [sr, [fr]], on_resolve)
+  assert(got == {'0': sr, '1': [fr]})
+  assert(all(h is None for h in inst.handles.array))
 
 def test_gc_futures():
   store = Store()
@@ -3650,7 +3642,7 @@ def test_gc_futures():
   def guest_end(end):
     end.owner = inst
     end.index = inst.handles.add(end)
-    return HandleRef(inst, end.index)
+    return end.index
 
   cx = LiftLowerContext('lower', gc_opts, inst)
   def mk_cell(t, junk):
@@ -3664,13 +3656,13 @@ def test_gc_futures():
                                      (U16Type(), 0xbeef, 0xbeef, 7),
                                      (F64Type(), -1.5, -1.5, 7.0)]:
       future_t = FutureType(t)
-      [r, w] = canon_gc_future_new(future_t)
+      r, w = unpack_new_ends(canon_future_new(future_t)[0])
       assert(canon_future_write(future_t, async_gc_opts, w, written) == [BLOCKED])
       cell = mk_cell(t, junk)
       assert(canon_future_read(future_t, gc_opts, r, cell) == [CopyResult.COMPLETED])
       assert(cell.fields == [stored])
     future_t = FutureType(None)
-    [r, w] = canon_gc_future_new(future_t)
+    r, w = unpack_new_ends(canon_future_new(future_t)[0])
     assert(canon_future_write(future_t, async_gc_opts, w) == [BLOCKED])
     assert(canon_future_read(future_t, gc_opts, r) == [CopyResult.COMPLETED])
 
@@ -3720,7 +3712,7 @@ def test_gc_futures():
     r = guest_end(reader)
     cell = mk_cell(StringType(), junk)
     assert(canon_future_read(future_t, async_gc_opts, r, cell) == [BLOCKED])
-    assert(canon_gc_future_cancel_read(future_t, False, r) == [CopyResult.CANCELLED])
+    assert(canon_future_cancel_read(future_t, False, r) == [CopyResult.CANCELLED])
     assert(cell.fields[0] is junk)
     return []
 
@@ -3749,13 +3741,13 @@ def test_gc_stream_copy():
   def guest_end(end):
     end.owner = inst
     end.index = inst.handles.add(end)
-    return HandleRef(inst, end.index)
+    return end.index
 
   def core_wasm(args):
     # A stream within the same component: an async write blocks until a sync
     # read copies into the given range of the reader's array.
     stream_t = StreamType(U8Type())
-    [r, w] = canon_gc_stream_new(stream_t)
+    r, w = unpack_new_ends(canon_stream_new(stream_t)[0])
     src = array_new_fixed(gc_list_type(cx, U8Type()), [7, 1, 2, 3])
     assert(canon_stream_write(stream_t, async_gc_opts, w, src, 1, 3) == [BLOCKED])
     dst = array_new_fixed(read_array_t(U8Type()), [0, 0, 0, 0, 0])
@@ -3764,11 +3756,11 @@ def test_gc_stream_copy():
 
     # Out-of-bounds buffers trap eagerly, even when the length is 0.
     expect_fail(lambda: canon_stream_read(stream_t, gc_opts, r, dst, 6, 0))
-    [r, w] = canon_gc_stream_new(stream_t)
+    r, w = unpack_new_ends(canon_stream_new(stream_t)[0])
     expect_fail(lambda: canon_stream_write(stream_t, gc_opts, w, src, 2, 3))
 
     # An async read that blocks returns BLOCKED and is filled in later.
-    [r, w] = canon_gc_stream_new(stream_t)
+    r, w = unpack_new_ends(canon_stream_new(stream_t)[0])
     dst = array_new_fixed(read_array_t(U8Type()), [0, 0])
     assert(canon_stream_read(stream_t, async_gc_opts, r, dst, 0, 2) == [BLOCKED])
     assert(canon_stream_write(stream_t, gc_opts, w, src, 0, 2) == [packed(CopyResult.COMPLETED, 2)])
@@ -3776,7 +3768,7 @@ def test_gc_stream_copy():
 
     # A stream without an element type just takes a length.
     stream_t = StreamType(None)
-    [r, w] = canon_gc_stream_new(stream_t)
+    r, w = unpack_new_ends(canon_stream_new(stream_t)[0])
     assert(canon_stream_write(stream_t, async_gc_opts, w, 2) == [BLOCKED])
     assert(canon_stream_read(stream_t, gc_opts, r, 5) == [packed(CopyResult.COMPLETED, 2)])
 
@@ -3817,7 +3809,7 @@ def test_gc_error_context():
       r = HandleRef(inst, inst.handles.add(ErrorContext(mk_str(s))))
       [a] = canon_error_context_debug_message(mk_gc_opts(encoding), r)
       assert(a.t == array_t and a.elems == elems)
-      assert(canon_gc_error_context_drop(r) == [])
+      assert(canon_error_context_drop(mk_gc_opts(), r) == [])
     expect_fail(lambda: canon_error_context_debug_message(mk_gc_opts(), 1))
 
     # In the deterministic profile, the debug message is always discarded.
@@ -3849,46 +3841,24 @@ def test_gc_waitables():
   store = Store()
   inst = ComponentInstance(store)
   def core_wasm(args):
-    [s] = canon_gc_waitable_set_new()
-    assert(isinstance(s, HandleRef) and isinstance(inst.handles.get(s.index), WaitableSet))
-
-    # Joining a waitable to a set, and a null set removes it again.
-    stream_t = StreamType(U8Type())
-    [r, w] = canon_gc_stream_new(stream_t)
-    assert(canon_gc_waitable_join(r, s) == [])
-    assert(inst.handles.get(r.index).wset is inst.handles.get(s.index))
-    assert(canon_gc_waitable_join(r, None) == [])
-    assert(inst.handles.get(r.index).wset is None)
-    expect_fail(lambda: canon_gc_waitable_join(r, 1))
-    assert(canon_gc_waitable_set_drop(s) == [])
-    expect_fail(lambda: canon_gc_waitable_set_drop(s))
-
-    # Subtasks (created directly, since gc + async lowering is not yet specified).
-    subtask = Subtask()
-    subtask.resolve(Subtask.State.RETURNED, [])
-    subtask.deliver_resolve()
-    st = HandleRef(inst, inst.handles.add(subtask))
-    expect_fail(lambda: canon_gc_subtask_cancel(False, st))
-    assert(canon_gc_subtask_drop(st) == [])
-    expect_fail(lambda: canon_gc_subtask_drop(st))
-
-    # gc.waitable-set.{wait,poll} return the event code, payload and waitable.
-    [s] = canon_gc_waitable_set_new()
-    assert(canon_gc_waitable_set_poll(s) == [EventCode.NONE, 0, None])
+    # With gc, waitable-set.{wait,poll} return the event code, waitable index
+    # and payload instead of storing the latter two into linear memory.
+    gc_opts = mk_gc_opts()
+    [s] = canon_waitable_set_new()
+    assert(canon_waitable_set_poll(gc_opts, s) == [EventCode.NONE, 0, 0])
     async_gc_opts = mk_gc_opts()
     async_gc_opts.async_ = True
+    stream_t = StreamType(U8Type())
     src = array_new_fixed(gc_list_type(LiftLowerContext('lift', async_gc_opts, inst), U8Type()), [1, 2])
     dst = array_new_fixed(gc_final_type(CoreArrayType(CoreFieldType('i8', mutable = True))), [0, 0])
-    for wait_or_poll in [canon_gc_waitable_set_poll, canon_gc_waitable_set_wait]:
-      [r, w] = canon_gc_stream_new(stream_t)
-      assert(canon_gc_waitable_join(r, s) == [])
+    for wait_or_poll in [canon_waitable_set_poll, canon_waitable_set_wait]:
+      r, w = unpack_new_ends(canon_stream_new(stream_t)[0])
+      assert(canon_waitable_join(r, s) == [])
       assert(canon_stream_read(stream_t, async_gc_opts, r, dst, 0, 2) == [BLOCKED])
-      assert(canon_stream_write(stream_t, mk_gc_opts(), w, src, 0, 2) == [CopyResult.COMPLETED | (2 << 4)])
-      [code, payload, e] = wait_or_poll(s)
-      assert(code == EventCode.STREAM_READ and payload == CopyResult.COMPLETED | (2 << 4))
-      assert(isinstance(e, HandleRef) and e.index == r.index)
-      assert(canon_gc_waitable_join(r, None) == [])
-    expect_fail(lambda: canon_gc_waitable_set_poll(r))
+      assert(canon_stream_write(stream_t, gc_opts, w, src, 0, 2) == [CopyResult.COMPLETED | (2 << 4)])
+      assert(wait_or_poll(gc_opts, s) == [EventCode.STREAM_READ, r, CopyResult.COMPLETED | (2 << 4)])
+      assert(canon_waitable_join(r, 0) == [])
+    expect_fail(lambda: canon_waitable_set_poll(gc_opts, r))
     return []
   lift_and_run(mk_opts(), inst, FuncType([], []), core_wasm, lambda: [], lambda _: ())
 
@@ -3904,11 +3874,11 @@ def test_gc_anyref_reps():
   rep1 = struct_new(gc_struct_t('i32'), [1])
   rep2 = struct_new(gc_struct_t('i32'), [2])
 
-  # gc.resource.{new,rep,drop} with a `(ref any)` rep.
+  # resource.{new,rep,drop} with `gc` and a `(ref any)` rep.
   def core_new_rep_drop(args):
-    [h] = canon_gc_resource_new(rt, rep1)
-    assert(canon_gc_resource_rep(rt, h) == [rep1])
-    assert(canon_gc_resource_drop(rt, h) == [])
+    [h] = canon_resource_new(rt, mk_gc_opts(), rep1)
+    assert(canon_resource_rep(rt, mk_gc_opts(), h) == [rep1])
+    assert(canon_resource_drop(rt, mk_gc_opts(), h) == [])
     assert(dtor_args == [rep1])
     return []
   lift_and_run(mk_opts(), inst, FuncType([], []), core_new_rep_drop, lambda: [], lambda _: ())
@@ -3925,70 +3895,6 @@ def test_gc_anyref_reps():
   assert(flatten_functype(LiftLowerContext('lift', mk_gc_opts(), inst), ft).params ==
          [ANYREF, CoreRefType(gc_list_type(cx, BorrowType(rt)))])
   lift_and_run(mk_gc_opts(), inst, ft, core_gc, lambda: [rep1, [rep1, rep2]], lambda _: ())
-
-def test_gc_handle_refs():
-  store = Store()
-  inst = ComponentInstance(store)
-  stream_t = StreamType(U8Type())
-  def core_wasm(args):
-    # gc.handle-ref.index returns the `i32` handle of a `HandleRef`, and
-    # gc.handle-ref.get returns the unique `HandleRef` of an `i32` handle.
-    [r, w] = canon_gc_stream_new(stream_t)
-    [ri] = canon_gc_handle_ref_index(r)
-    assert(ri == r.index and canon_gc_handle_ref_get(ri) == [r])
-    expect_fail(lambda: canon_gc_handle_ref_new(ri))
-
-    # An `i32` handle without a `HandleRef` can be given one exactly once.
-    packed = canon_stream_new(stream_t)[0]
-    ri2, wi2 = unpack_new_ends(packed)
-    assert(canon_gc_handle_ref_get(ri2) == [None])
-    [r2] = canon_gc_handle_ref_new(ri2)
-    assert(canon_gc_handle_ref_get(ri2) == [r2])
-    expect_fail(lambda: canon_gc_handle_ref_new(ri2))
-
-    # Both trap for out-of-bounds indices, but only gc.handle-ref.new traps for
-    # in-bounds indices without a live handle.
-    expect_fail(lambda: canon_gc_handle_ref_new(1000))
-    expect_fail(lambda: canon_gc_handle_ref_get(1000))
-    assert(canon_gc_handle_ref_get(0) == [None])
-    expect_fail(lambda: canon_gc_handle_ref_new(0))
-
-    # Removing a handle from the table removes its `HandleRef`, which is then
-    # stale (even if its index is reused).
-    assert(canon_gc_stream_drop_readable(stream_t, r2) == [])
-    assert(canon_gc_handle_ref_get(ri2) == [None])
-    expect_fail(lambda: canon_gc_handle_ref_index(r2))
-    [r3, w3] = canon_gc_stream_new(stream_t)
-    assert(r3.index == ri2)
-    expect_fail(lambda: canon_gc_stream_drop_readable(stream_t, r2))
-    expect_fail(lambda: canon_gc_handle_ref_index("not a handle ref"))
-
-    # All three check `may_leave` (and succeed once it is restored).
-    ri4, _ = unpack_new_ends(canon_stream_new(stream_t)[0])
-    inst.may_leave = False
-    expect_fail(lambda: canon_gc_handle_ref_index(r3))
-    expect_fail(lambda: canon_gc_handle_ref_get(ri4))
-    expect_fail(lambda: canon_gc_handle_ref_new(ri4))
-    inst.may_leave = True
-    assert(canon_gc_handle_ref_index(r3) == [r3.index])
-    assert(canon_gc_handle_ref_get(ri4) == [None])
-    [r4] = canon_gc_handle_ref_new(ri4)
-    assert(canon_gc_handle_ref_get(ri4) == [r4])
-
-    # Events from gc.waitable-set.{wait,poll} return the existing `HandleRef`.
-    [s] = canon_gc_waitable_set_new()
-    assert(canon_gc_waitable_join(r3, s) == [])
-    async_gc_opts = mk_gc_opts()
-    async_gc_opts.async_ = True
-    cx = LiftLowerContext('lift', async_gc_opts, inst)
-    dst = array_new_fixed(gc_final_type(CoreArrayType(CoreFieldType('i8', mutable = True))), [0])
-    assert(canon_stream_read(stream_t, async_gc_opts, r3, dst, 0, 1) == [BLOCKED])
-    src = array_new_fixed(gc_list_type(cx, U8Type()), [9])
-    assert(canon_stream_write(stream_t, mk_gc_opts(), w3, src, 0, 1) == [CopyResult.COMPLETED | (1 << 4)])
-    [code, payload, e] = canon_gc_waitable_set_poll(s)
-    assert(code == EventCode.STREAM_READ and e is r3)
-    return []
-  lift_and_run(mk_opts(), inst, FuncType([], []), core_wasm, lambda: [], lambda _: ())
 
 def test_gc_async():
   store = Store()
@@ -4036,36 +3942,36 @@ def test_gc_async():
 
   def consumer(args):
     nonlocal st, step
-    [packed, st] = store.lower(blocking_producer, producer_ft, lower_opts, consumer_inst)([arg, results])
+    [packed] = store.lower(blocking_producer, producer_ft, lower_opts, consumer_inst)([arg, results])
     assert(packed & 0xf == Subtask.State.STARTED)
-    assert(isinstance(st, HandleRef) and packed >> 4 == st.index)
+    st = packed >> 4
     assert(results.fields[0] is None)
-    [s] = canon_gc_waitable_set_new()
-    assert(canon_gc_waitable_join(st, s) == [])
+    [s] = canon_waitable_set_new()
+    assert(canon_waitable_join(st, s) == [])
     fut.set()
-    return [CallbackCode.WAIT, s]
+    return [CallbackCode.WAIT | (s << 4)]
 
   def callback(args):
     nonlocal step
-    [code, payload, w] = args
+    [code, w, payload] = args
     step += 1
     match step:
       case 1:
-        assert(code == EventCode.SUBTASK and payload == Subtask.State.RETURNED and w is st)
+        assert(code == EventCode.SUBTASK and w == st and payload == Subtask.State.RETURNED)
         assert(results.fields[0].t == GC_UTF8_ARRAY and results.fields[0].elems == list(b'out'))
-        assert(canon_gc_subtask_drop(st) == [])
-        return [CallbackCode.YIELD, None]
+        assert(canon_subtask_drop(st) == [])
+        return [CallbackCode.YIELD]
       case 2:
-        assert([code, payload, w] == [EventCode.NONE, 0, None])
+        assert([code, w, payload] == [EventCode.NONE, 0, 0])
         assert(store.lower(eager_producer, producer_ft, lower_opts, consumer_inst)([arg, results]) ==
-               [Subtask.State.RETURNED, None])
+               [Subtask.State.RETURNED])
         assert(results.fields[0].elems == list(b'now'))
         big_results = struct_new(gc_async_results_type(cx, big_t), [None])
         assert(store.lower(big_producer, big_ft, lower_opts, consumer_inst)([big_results]) ==
-               [Subtask.State.RETURNED, None])
+               [Subtask.State.RETURNED])
         assert(big_results.fields[0].fields == list(range(17)))
         canon_task_return([StringType()], consumer_opts, [array_new_fixed(GC_UTF8_ARRAY, list(b'done'))])
-        return [CallbackCode.EXIT, None]
+        return [CallbackCode.EXIT]
 
   consumer_opts = mk_gc_opts()
   consumer_opts.async_ = True
@@ -4169,7 +4075,6 @@ test_gc_stream_copy()
 test_gc_error_context()
 test_gc_waitables()
 test_gc_anyref_reps()
-test_gc_handle_refs()
 test_gc_async()
 test_gc_post_return()
 test_gc_array_new()

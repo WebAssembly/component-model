@@ -1199,7 +1199,7 @@ The async stackless export function signature for `foo` from world `w` is:
 (rec (type $utf8 (sub final (array i8))))
 
 ;; async, callback, gc
-(func (param $s (ref $utf8)) (result i32 (ref null extern)))
+(func (param $s (ref $utf8)) (result i32))
 ```
 
 The parameters work just like synchronous parameters.
@@ -1208,23 +1208,13 @@ The callee returns their value by calling `task.return` just like the stackful
 case.
 
 The resulting `i32` tells the runtime what to do next, the same as for non-`gc`
-stackless exports, however the waitable set (if any) is not an index bitpacked
-into the `i32`, it is the second `(ref null extern)` result, and must be
-non-null when waiting.
+stackless exports.
 
-The associated callback must have the following signature:
+The associated callback has the same signature and interpretation as for
+non-`gc` stackless exports:
 ```wat
-(func (param $event-code i32)
-      (param $payload i32)
-      (param $waitable (ref null extern))
-      (result i32 (ref null extern)))
+(func (param i32 i32 i32) (result i32))
 ```
-
-The `(result i32 (ref null extern))` has the same interpretation as the
-stackless `gc` export function, and the runtime will repeatedly call the
-callback until the first result is `0`. The `$event-code`, `$payload`, and
-`waitable` parameters describe what happened that caused the callback to be
-called again.
 
 For a complete description of how async exports work, see [`canon_lift`] in the
 Canonical ABI Explainer.

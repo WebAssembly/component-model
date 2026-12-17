@@ -1094,9 +1094,8 @@ class Table:
       return self.array[i].handle_ref
 
   def set_handle_ref(self, i, r):
-    trap_if(i >= len(self.array))
-    trap_if(self.array[i] is None)
-    trap_if(self.array[i].handle_ref is not None)
+    assert(self.array[i] is not None)
+    assert(self.array[i].handle_ref is None)
     self.array[i].handle_ref = r
 ```
 `Table` maintains a dense array of elements that can contain holes created by
@@ -1120,8 +1119,7 @@ Each element is stored in a `TableEntry` along with its unique 🛸 `HandleRef`
 (if it has one), so `remove` also removes the index's `HandleRef` (letting the
 index be reused while the old `HandleRef` becomes stale). `get_handle_ref`
 returns the `HandleRef` associated with the given index, if any;
-`set_handle_ref` sets the `HandleRef` for the given index, trapping if it
-already has one.
+`set_handle_ref` sets the `HandleRef` for a newly-added index.
 
 
 ### Resource State
@@ -2244,8 +2242,10 @@ code, we use the following definitions:
 | `array.get` and `array.get_u`                            | `array_get(a, i)`                                      |
 | `ref.test`                                               | `ref_test(v, rt)`                                      |
 
-Where the linear memory ABI uses `i32` handles to `own`s, `borrow`s, `stream`s,
-`future`s, and `error-context`s, the GC ABI uses `(ref extern)` handles instead.
+Where the linear memory ABI uses `i32` handles to `own`s, `borrow`s and
+`error-context`s, the GC ABI uses `(ref extern)` handles instead. Waitables
+(`stream`s, `future`s and subtasks) and waitable sets use `i32` handles in both
+ABIs.
 ```python
 EXTERNREF = CoreRefType('extern')
 
@@ -2274,8 +2274,8 @@ def gc_storage_type(cx, t):
     case VariantType(cases)                 : return gc_variant_type(cx, cases)
     case FlagsType(labels)                  : return gc_packed_int_type(elem_size_flags(labels))
     case BorrowType()                       : return gc_borrow_type(cx, t)
-    case OwnType() | StreamType() | FutureType() | ErrorContextType():
-      return EXTERNREF
+    case StreamType() | FutureType()        : return 'i32'
+    case OwnType() | ErrorContextType()     : return EXTERNREF
 
 def gc_borrow_type(cx, borrowt):
   if pass_rep_not_handle(cx, borrowt):
@@ -3198,7 +3198,7 @@ def flatten_functype(cx, ft):
           if len(flat_params) > MAX_FLAT_PARAMS:
             flat_params = [gc_storage_type(cx.reverse_direction(), TupleType(ft.param_types()))]
           if cx.opts.callback:
-            flat_results = ['i32', nullable_type(EXTERNREF)]
+            flat_results = ['i32']
           else:
             flat_results = []
         case 'lower':
@@ -3207,7 +3207,7 @@ def flatten_functype(cx, ft):
           if len(flat_results) > 0:
             [result_type] = ft.result_type()
             flat_params += [CoreRefType(gc_async_results_type(cx, result_type))]
-          flat_results = ['i32', nullable_type(EXTERNREF)]
+          flat_results = ['i32']
     return CoreFuncType(flat_params, flat_results)
   else:
     if not cx.opts.async_:
@@ -3255,13 +3255,12 @@ not overflow, results are returned directly (without an out-pointer parameter)
 via multi-value returns.
 
 With 🛸 `gc` and 🔀 `async` flattening, when `MAX_FLAT_PARAMS` overflows,
-lifting spills parameters into a `(ref $params)` and, with a `callback`, return
-`[i32 (ref null extern)]` (the callback code and the waitable set to wait on) or
-no results for stackful concurrency. `async` lowering spills parameters past
-`MAX_FLAT_ASYNC_PARAMS` into a `(ref $params)` and additionally take a `(ref
-$results)` out-parameter (see `gc_async_results_type`) if there is a result; it
-returns `[i32 (ref null extern)]` (the packed subtask state and index, and the
-associated subtask, if any).
+lifting spills parameters into a `(ref $params)` and, with a `callback`, returns
+the same packed `i32` as without `gc` or no results for stackful concurrency.
+`async` lowering spills parameters past `MAX_FLAT_ASYNC_PARAMS` into a `(ref
+$params)` and additionally takes a `(ref $results)` out-parameter (see
+`gc_async_results_type`) if there is a result; it returns the same packed `i32`
+subtask state and index as without `gc`.
 
 Presenting the definition of `flatten_type` piecewise, we start with the
 top-level case analysis:
@@ -3283,7 +3282,7 @@ def flatten_type(cx, t):
     case FlagsType(labels)                : return ['i32']
     case OwnType()                        : return [handle_type(cx)]
     case BorrowType()                     : return flatten_borrow(cx, t)
-    case StreamType() | FutureType()      : return [handle_type(cx)]
+    case StreamType() | FutureType()      : return ['i32']
 ```
 
 Strings flatten to a pointer and length into linear memory or, with 🛸 `gc`, to
@@ -3418,8 +3417,8 @@ def lift_flat(cx, vi, t):
     case FlagsType(labels)  : return lift_flat_flags(vi, labels)
     case OwnType()          : return lift_own(cx, lift_flat_handle(cx, vi), t)
     case BorrowType()       : return lift_borrow(cx, lift_flat_handle(cx, vi), t)
-    case StreamType(t)      : return lift_stream(cx, lift_flat_handle(cx, vi), t)
-    case FutureType(t)      : return lift_future(cx, lift_flat_handle(cx, vi), t)
+    case StreamType(t)      : return lift_stream(cx, vi.next('i32'), t)
+    case FutureType(t)      : return lift_future(cx, vi.next('i32'), t)
 ```
 
 Integers are lifted from core `i32` or `i64` values using the signedness of the
@@ -3620,19 +3619,20 @@ def lift_flat_flags(vi, labels):
   return unpack_flags_from_int(i, labels)
 ```
 
-With the default linear-memory ABI, `resource` handles (and `stream`, `future`
-and `error-context` values) are lifted from `i32` table indices. With the 🛸
-`gc` ABI, they are instead lifted from `(ref extern)` `HandleRef` objects that
-box the `i32` table index. A trap is raised if any other kind of `(ref extern)`
-is given.
+With the default linear-memory ABI, `resource` handles (and `error-context`
+values) are lifted from `i32` table indices. With the 🛸 `gc` ABI, they are
+instead lifted from `(ref extern)` `HandleRef` objects that box the `i32` table
+index. A trap is raised if any other kind of `(ref extern)` is given. (`stream`
+and `future` values are lifted from `i32` table indices in both ABIs.)
 
-Each `i32` handle has at most one associated `HandleRef` (tracked in its
-`TableEntry`; attempting to create a second one traps. Unboxing a stale
-`HandleRef` (whose handle has since been removed from the table) traps.
+Each `HandleRef` is created when its handle is added to the table and is
+tracked in the handle's `TableEntry`, so each `i32` handle has at most one
+associated `HandleRef`. Unboxing a stale `HandleRef` (whose handle has since
+been removed from the table) traps.
 
 > Non-normative note: the one-`HandleRef`-per-table-entry property sets the
-> stage for automatically dropping owned resource handles and closing
-> streams/futures when their `HandleRef` is garbage collected.
+> stage for automatically dropping owned resource handles when their
+> `HandleRef` is garbage collected.
 
 ```python
 class HandleRef:
@@ -3690,8 +3690,8 @@ def lift_gc_value(cx, v, t):
     case FlagsType(labels)  : return unpack_flags_from_int(v, labels)
     case BorrowType()       : return lift_borrow(cx, unbox_handle(cx.inst, v), t)
     case OwnType()          : return lift_own(cx, unbox_handle(cx.inst, v), t)
-    case StreamType(t)      : return lift_stream(cx, unbox_handle(cx.inst, v), t)
-    case FutureType(t)      : return lift_future(cx, unbox_handle(cx.inst, v), t)
+    case StreamType(t)      : return lift_stream(cx, v, t)
+    case FutureType(t)      : return lift_future(cx, v, t)
     case ErrorContextType() : return lift_error_context(cx, unbox_handle(cx.inst, v))
 ```
 
@@ -3733,8 +3733,8 @@ def lower_flat(cx, v, t):
     case FlagsType(labels)  : return lower_flat_flags(v, labels)
     case OwnType()          : return lower_flat_own(cx, v, t)
     case BorrowType()       : return lower_flat_borrow(cx, v, t)
-    case StreamType(t)      : return [lower_flat_handle(cx, lower_stream(cx, v, t))]
-    case FutureType(t)      : return [lower_flat_handle(cx, lower_future(cx, v, t))]
+    case StreamType(t)      : return [lower_stream(cx, v, t)]
+    case FutureType(t)      : return [lower_future(cx, v, t)]
 ```
 
 Since component-level values are assumed in-range and, as previously stated,
@@ -3933,8 +3933,8 @@ def lower_gc_value(cx, v, t):
     case FlagsType(labels)  : return pack_flags_into_int(v, labels)
     case BorrowType()       : return lower_gc_borrow(cx, v, t)
     case OwnType()          : return HandleRef(cx.inst, add_own(cx, v, t))
-    case StreamType(t)      : return HandleRef(cx.inst, lower_stream(cx, v, t))
-    case FutureType(t)      : return HandleRef(cx.inst, lower_future(cx, v, t))
+    case StreamType(t)      : return lower_stream(cx, v, t)
+    case FutureType(t)      : return lower_future(cx, v, t)
     case ErrorContextType() : return HandleRef(cx.inst, lower_error_context(cx, v))
 ```
 
@@ -4075,23 +4075,16 @@ present, is validated as such:
   and cannot be present without `async` and is only allowed with
   [`canon lift`](#canon-lift)
 
-  * 🛸 with `gc`, the function instead has type `(func (param i32 i32 (ref null
-    extern)) (result i32 (ref null extern)))`
-
-* 🛸 `gc` - The `gc` option is allowed on every canonical definition that takes
-  `$opts`: ([`canon lift`](#canon-lift), [`canon lower`](#canon-lower), [`canon
+* 🛸 `gc` - The `gc` option is allowed on the following canonical definitions:
+  [`canon lift`](#canon-lift), [`canon lower`](#canon-lower), [`canon
+  resource.{new,drop,rep}`](#canon-resourcenew), [`canon
   task.return`](#-canon-taskreturn), [`canon
+  waitable-set.{wait,poll}`](#-canon-waitable-setwait), [`canon
   {stream,future}.{read,write}`](#-canon-streamfuturereadwrite) and [`canon
-  error-context.{new,debug-message}`](#-canon-error-contextnew)). The `gc`
+  error-context.{new,debug-message,drop}`](#-canon-error-contextnew). The `gc`
   option switches its associated definition from the default linear-memory ABI
   to the GC ABI. The `gc` option must not be present alongside `memory` (and
   thus not with `realloc`).
-
-  > Non-normative note: for the canonical definitions that do not take `$opts`,
-  > and so the `gc` option cannot be used to switch them over to the GC ABI,
-  > there is a `gc.*` canonical definition that is equivalent to its associated
-  > non-`gc.`-prefixed canonical definition, but which uses the GC ABI instead
-  > of the default linear-memory ABI.
 
 Additionally some options are required depending on lift/lower operations
 performed for a component. These are defined as:
@@ -4228,12 +4221,8 @@ first calling the core wasm callee and then repeatedly calling the `callback`
 function (specified as a `funcidx` immediate in `canon lift`) until the
 `EXIT` code (`0`) is returned:
 ```python
-    if opts.gc:
-      [code, sr] = call_and_trap_on_throw(callee, flat_args)
-      code,si = unpack_gc_callback_result(inst, code, sr)
-    else:
-      [packed] = call_and_trap_on_throw(callee, flat_args)
-      code,si = unpack_callback_result(packed)
+    [packed] = call_and_trap_on_throw(callee, flat_args)
+    code,si = unpack_callback_result(packed)
     while code != CallbackCode.EXIT:
       if thread.task.deliver_pending_cancel():
         event = (EventCode.TASK_CANCELLED, 0, 0)
@@ -4257,13 +4246,9 @@ function (specified as a `funcidx` immediate in `canon lift`) until the
         assert(inst.exclusive_thread is None)
         thread.cancellable = False
         inst.exclusive_thread = task.implicit_thread
-      if opts.gc:
-        [code, sr] = call_and_trap_on_throw(opts.callback, unpack_gc_event(inst, event))
-        code,si = unpack_gc_callback_result(inst, code, sr)
-      else:
-        event_code, p1, p2 = event
-        [packed] = call_and_trap_on_throw(opts.callback, [event_code, p1, p2])
-        code,si = unpack_callback_result(packed)
+      event_code, p1, p2 = event
+      [packed] = call_and_trap_on_throw(opts.callback, [event_code, p1, p2])
+      code,si = unpack_callback_result(packed)
     task.exit_implicit_thread()
     return
 ```
@@ -4344,19 +4329,7 @@ def unpack_callback_result(packed):
   waitable_set_index = packed >> 4
   return (CallbackCode(code), waitable_set_index)
 
-def unpack_gc_callback_result(inst, code, sr):
-  trap_if(code > CallbackCode.MAX)
-  if code == CallbackCode.WAIT and sr is not None:
-    waitable_set_index = unbox_handle(inst, sr)
-  else:
-    waitable_set_index = 0
-  return (CallbackCode(code), waitable_set_index)
 ```
-With 🛸 `gc`, the callee and `callback` return the callback code and
-additionally the waitable set (a `(ref null extern)`, which is only unboxed when
-the code is `WAIT`, and which traps on null) as two results instead of one
-packed `i32`, and the `callback` receives the event code, payload and waitable
-(as returned by `gc.waitable-set.{wait,poll}`) instead of three `i32`s.
 
 The ability to asynchronously wait, yield and exit is thus available to
 both the `callback` and non-`callback` cases, making `callback` just an
@@ -4511,10 +4484,7 @@ reserved.
     if subtask.resolved():
       subtask.deliver_resolve()
       assert(subtask.flat_results == [])
-      if opts.gc:
-        return [Subtask.State.RETURNED, None]
-      else:
-        return [Subtask.State.RETURNED]
+      return [Subtask.State.RETURNED]
     else:
       subtaski = thread.task.inst.handles.add(subtask)
       def on_progress():
@@ -4526,15 +4496,11 @@ reserved.
       maybe_on_progress = on_progress
       assert(0 < subtaski <= Table.MAX_LENGTH < 2**28)
       assert(0 <= subtask.state < 2**4)
-      if opts.gc:
-        return [subtask.state | (subtaski << 4), HandleRef(thread.task.inst, subtaski)]
-      else:
-        return [subtask.state | (subtaski << 4)]
+      return [subtask.state | (subtaski << 4)]
 ```
-With 🛸 `gc`, `async`-lowered calls additionally return the subtask as a `(ref
-null extern)` (a null reference if the call already returned), and that results
-are written into the caller's `(ref $results)` struct (by `lower_flat_values`)
-rather than into linear memory.
+With 🛸 `gc`, `async`-lowered calls return the same packed `i32` subtask state
+and index, but results are written into the caller's `(ref $results)` struct
+(by `lower_flat_values`) rather than into linear memory.
 
 When `on_start` and `on_resolve` are called after this initial `async`-lowered
 call returns, the `on_progress` callback (called by `on_start` and `on_resolve`
@@ -4552,25 +4518,31 @@ performs its lend-count accounting.
 
 For a canonical definition:
 ```wat
-(canon resource.new $rt (core func $f))
+(canon resource.new $rt $opts (core func $f))
 ```
 validation specifies:
 * `$rt` must refer to locally-defined (not imported) resource type
+* `$opts` may only contain 🛸 `gc`
 * `$f` is given type `(func (param $rt.rep) (result i32))`, where `$rt.rep` is
   fixed to be `i32`
   * 🐘 - `$rt.rep` may be `i32` or `i64`
   * 🛸 - `$rt.rep` may also be `(ref any)`
+  * 🛸 with `gc`, the result is `(ref extern)` instead of `i32`
 
 Calling `$f` invokes the following function, which adds an owning handle
 containing the given resource representation to the current component
-instance's `handles` table:
+instance's `handles` table (boxing the new handle into a `HandleRef` with 🛸
+`gc`):
 ```python
-def canon_resource_new(rt, rep_val):
+def canon_resource_new(rt, opts, rep_val):
   inst = current_instance()
   trap_if(not inst.may_leave)
   h = ResourceHandle(rt, rep_val, own = True)
   i = inst.handles.add(h)
-  return [i]
+  if opts.gc:
+    return [HandleRef(inst, i)]
+  else:
+    return [i]
 ```
 
 
@@ -4578,33 +4550,38 @@ def canon_resource_new(rt, rep_val):
 
 For a canonical definition:
 ```wat
-(canon resource.drop $rt (core func $f))
+(canon resource.drop $rt $opts (core func $f))
 ```
 validation specifies:
 * `$rt` must refer to resource type
+* `$opts` may only contain 🛸 `gc`
 * `$f` is given type `(func (param i32))`
+  * 🛸 with `gc`, the parameter is `(ref extern)` instead of `i32`
 
 Calling `$f` invokes the following function, which removes the handle from the
 current component instance's `handles` table and, if the handle was owning,
-calls the resource's destructor.
+calls the resource's destructor. With 🛸 `gc`, the handle is first unboxed from
+its `HandleRef`.
 ```python
-def canon_resource_drop(rt, i):
+def canon_resource_drop(rt, opts, i):
   inst = current_instance()
   trap_if(not inst.may_leave)
+  if opts.gc:
+    i = unbox_handle(inst, i)
   h = inst.handles.remove(i)
   trap_if(not isinstance(h, ResourceHandle))
   trap_if(h.rt is not rt)
   trap_if(h.num_lends != 0)
   if h.own:
     assert(h.borrow_scope is None)
-    opts = CanonicalOptions(async_ = False)
+    dtor_opts = CanonicalOptions(async_ = False)
     ft = FuncType([], [], async_ = False)
     if rt.dtor is not None:
       dtor = lambda _: rt.dtor([h.rep_val])
     else:
       dtor = lambda _: []
-    callee = inst.store.lift(dtor, ft, opts, rt.impl_inst)
-    caller = inst.store.lower(callee, ft, opts, inst)
+    callee = inst.store.lift(dtor, ft, dtor_opts, rt.impl_inst)
+    caller = inst.store.lower(callee, ft, dtor_opts, inst)
     caller([])
   else:
     h.borrow_scope.num_borrows -= 1
@@ -4622,21 +4599,25 @@ returning.
 
 For a canonical definition:
 ```wat
-(canon resource.rep $rt (core func $f))
+(canon resource.rep $rt $opts (core func $f))
 ```
 validation specifies:
 * `$rt` must refer to a locally-defined (not imported) resource type
+* `$opts` may only contain 🛸 `gc`
 * `$f` is given type `(func (param i32) (result $rt.rep))`, where `$rt.rep` is
   fixed to be `i32`
   * 🐘 - `$rt.rep` may be `i32` or `i64`
   * 🛸 - `$rt.rep` may also be `(ref any)`
+  * 🛸 with `gc`, the parameter is `(ref extern)` instead of `i32`
 
 Calling `$f` invokes the following function, which extracts the resource
 representation from the handle in the current component instance's `handles`
-table:
+table (after unboxing the handle from its `HandleRef` with 🛸 `gc`):
 ```python
-def canon_resource_rep(rt, i):
+def canon_resource_rep(rt, opts, i):
   inst = current_instance()
+  if opts.gc:
+    i = unbox_handle(inst, i)
   h = inst.handles.get(i)
   trap_if(not isinstance(h, ResourceHandle))
   trap_if(h.rt is not rt)
@@ -4644,38 +4625,6 @@ def canon_resource_rep(rt, i):
 ```
 Note that the "locally-defined" requirement above ensures that only the
 component instance defining a resource can access its representation.
-
-
-### 🛸 `canon gc.resource.{new,drop,rep}`
-
-For canonical definitions:
-```wat
-(canon gc.resource.new $rt (core func $new))
-(canon gc.resource.drop $rt (core func $drop))
-(canon gc.resource.rep $rt (core func $rep))
-```
-validation specifies all the same rules as [`canon
-resource.new`](#canon-resourcenew), [`canon resource.drop`](#canon-resourcedrop)
-and [`canon resource.rep`](#canon-resourcerep) respectively, except as follows:
-* `$new` is given type `(func (param $rt.rep) (result (ref extern)))`
-* `$drop` is given type `(func (param (ref extern)))`
-* `$rep` is given type `(func (param (ref extern)) (result $rt.rep))`
-
-These are the 🛸 GC versions of the `resource.*`  built-ins, which operate on
-boxed `(ref extern)` handles instead of `i32` handles.
-```python
-def canon_gc_resource_new(rt, rep_val):
-  [i] = canon_resource_new(rt, rep_val)
-  return [HandleRef(current_instance(), i)]
-
-def canon_gc_resource_drop(rt, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_resource_drop(rt, i)
-
-def canon_gc_resource_rep(rt, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_resource_rep(rt, i)
-```
 
 
 ### 🔀 `canon context.get`
@@ -4870,28 +4819,36 @@ def canon_waitable_set_new():
 
 For a canonical definition:
 ```wat
-(canon waitable-set.wait (memory $mem) (core func $f))
+(canon waitable-set.wait $opts (core func $f))
 ```
 validation specifies:
+* `$opts` must be `(memory $mem)` or 🛸 `gc`
 * `$f` is given type `(func (param $si i32) (param $ptr T) (result i32))` where
   `T` is `i32`
   * 🐘 - `T` is `i32` or `i64` as determined by the address type of `$mem`
+  * 🛸 with `gc`, `$f` is instead given type `(func (param $si i32) (result i32
+    i32 i32))`
 
 Calling `$f` invokes the following function which waits for progress to be made
 on a `Waitable` in the given waitable set (indicated by index `$si`) and then
-returning its `EventCode` and writing the payload values into linear memory:
+returning its `EventCode` and writing the payload values into linear memory
+(or, with 🛸 `gc`, returning the payload values as two additional `i32`
+results):
 ```python
-def canon_waitable_set_wait(mem, si, ptr):
+def canon_waitable_set_wait(opts, si, ptr = None):
   inst = current_instance()
   trap_if(not inst.may_leave)
   wset = inst.handles.get(si)
   trap_if(not isinstance(wset, WaitableSet))
   event = wset.wait()
-  return unpack_event(mem, inst, ptr, event)
+  return unpack_event(opts, inst, ptr, event)
 
-def unpack_event(mem, inst, ptr, e: EventTuple):
+def unpack_event(opts, inst, ptr, e: EventTuple):
   event, p1, p2 = e
-  cx = LiftLowerContext('lower', LiftLowerOptions(memory = mem), inst)
+  if opts.gc:
+    assert(ptr is None)
+    return [event, p1, p2]
+  cx = LiftLowerContext('lower', opts, inst)
   trap_if(ptr != align_to(ptr, 4))
   trap_if(ptr + 8 > len(cx.opts.memory))
   store(cx, p1, U32Type(), ptr)
@@ -4907,24 +4864,27 @@ whole region must be in bounds, trapping otherwise.
 
 For a canonical definition:
 ```wat
-(canon waitable-set.poll (memory $mem) (core func $f))
+(canon waitable-set.poll $opts (core func $f))
 ```
 validation specifies:
+* `$opts` must be `(memory $mem)` or 🛸 `gc`
 * `$f` is given type `(func (param $si i32) (param $ptr T) (result i32))` where
   `T` is `i32`
   * 🐘 - `T` is `i32` or `i64` as determined by the address type of `$mem`
+  * 🛸 with `gc`, `$f` is instead given type `(func (param $si i32) (result i32
+    i32 i32))`
 
 Calling `$f` invokes the following function, which either returns an event that
 was pending on one of the waitables in the given waitable set (the same way as
 `waitable-set.wait`) or, if there is none, returns `0`.
 ```python
-def canon_waitable_set_poll(mem, si, ptr):
+def canon_waitable_set_poll(opts, si, ptr = None):
   inst = current_instance()
   trap_if(not inst.may_leave)
   wset = inst.handles.get(si)
   trap_if(not isinstance(wset, WaitableSet))
   event = wset.poll()
-  return unpack_event(mem, inst, ptr, event)
+  return unpack_event(opts, inst, ptr, event)
 ```
 
 
@@ -5088,141 +5048,6 @@ def canon_subtask_drop(i):
 ```
 
 
-### 🛸 `canon gc.{waitable-set,waitable,subtask}.*`
-
-For canonical definitions:
-```wat
-(canon gc.waitable-set.new (core func $f))
-(canon gc.waitable-set.wait (core func $f))
-(canon gc.waitable-set.poll (core func $f))
-(canon gc.waitable-set.drop (core func $f))
-(canon gc.waitable.join (core func $f))
-(canon gc.subtask.cancel $async? (core func $f))
-(canon gc.subtask.drop (core func $f))
-```
-validation specifies all the same rules as the non-`gc` versions of these built-ins,
-except as follows:
-* `gc.waitable-set.new`: `$f` is given type `(func (result (ref extern)))`
-* `gc.waitable-set.{wait,poll}`: `$f` is given type
-  `(func (param (ref extern)) (result i32 i32 (ref null extern)))`
-* `gc.waitable-set.drop`: `$f` is given type `(func (param (ref extern)))`
-* `gc.waitable.join`: `$f` is given type
-  `(func (param $w (ref extern)) (param $maybe_set (ref null extern)))`
-* `gc.subtask.cancel`: `$f` is given type
-  `(func (param (ref extern)) (result i32))`
-* `gc.subtask.drop`: `$f` is given type `(func (param (ref extern)))`
-
-These are the 🛸 GC versions of the `waitable-set.*`, `waitable.join` and
-`subtask.*` built-ins, which operate on boxed `(ref extern)` handles instead of
-`i32` handles.
-
-Passing a null `$maybe_set` argument to `gc.waitable.join` removes the waitable
-from its waitable set (like passing `0` to `waitable.join` does).
-
-Rather than storing the event's waitable index and payload to memory,
-`gc.waitable-set.{wait,poll}` return three results:
-1. The event code
-2. The payload
-3. A reference to the boxed waitable (or null if the event doesn't have an
-   associated waitable, such as `NONE` and `TASK_CANCELLED`)
-```python
-def canon_gc_waitable_set_new():
-  [si] = canon_waitable_set_new()
-  return [HandleRef(current_instance(), si)]
-
-def canon_gc_waitable_set_wait(r):
-  inst = current_instance()
-  si = unbox_handle(inst, r)
-  trap_if(not inst.may_leave)
-  wset = inst.handles.get(si)
-  trap_if(not isinstance(wset, WaitableSet))
-  event = wset.wait()
-  return unpack_gc_event(inst, event)
-
-def canon_gc_waitable_set_poll(r):
-  inst = current_instance()
-  si = unbox_handle(inst, r)
-  trap_if(not inst.may_leave)
-  wset = inst.handles.get(si)
-  trap_if(not isinstance(wset, WaitableSet))
-  event = wset.poll()
-  return unpack_gc_event(inst, event)
-
-def unpack_gc_event(inst, e: EventTuple):
-  event, p1, p2 = e
-  if p1 == 0:
-    w = None
-  else:
-    w = inst.handles.get_handle_ref(p1)
-    if w is None:
-      w = HandleRef(inst, p1)
-  return [event, p2, w]
-
-def canon_gc_waitable_set_drop(r):
-  i = unbox_handle(current_instance(), r)
-  return canon_waitable_set_drop(i)
-
-def canon_gc_waitable_join(wr, sr):
-  wi = unbox_handle(current_instance(), wr)
-  if sr is None:
-    si = 0
-  else:
-    si = unbox_handle(current_instance(), sr)
-  return canon_waitable_join(wi, si)
-
-def canon_gc_subtask_cancel(async_, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_subtask_cancel(async_, i)
-
-def canon_gc_subtask_drop(r):
-  i = unbox_handle(current_instance(), r)
-  return canon_subtask_drop(i)
-```
-
-
-### 🛸 `canon gc.handle-ref.{index,new,get}`
-
-For canonical definitions:
-```wat
-(canon gc.handle-ref.index (core func $f))
-(canon gc.handle-ref.new (core func $f))
-(canon gc.handle-ref.get (core func $f))
-```
-validation specifies:
-* `gc.handle-ref.index`: `$f` is given type `(func (param (ref extern)) (result
-  i32))`
-* `gc.handle-ref.new`: `$f` is given type `(func (param i32) (result (ref
-  extern)))`
-* `gc.handle-ref.get`: `$f` is given type `(func (param i32) (result (ref null
-  extern)))`
-
-These builtins convert between `i32` handles and `(ref extern)`
-`HandleRef`s. `gc.handle-ref.index` returns the `i32` index of a `(ref extern)`
-`HandleRef` (allowing core wasm to identify, e.g., which waitable an event from
-`gc.waitable-set.{wait,poll}` is for). `gc.handle-ref.new` creates the
-`HandleRef` for a live `i32` handle, returning it as a `(ref extern)`, or raises
-a trap if it already has one. `gc.handle-ref.get` returns the existing
-`HandleRef` for an `i32` handle as a `(ref null extern)`, or the null reference
-if there is none.
-```python
-def canon_gc_handle_ref_index(r):
-  inst = current_instance()
-  trap_if(not inst.may_leave)
-  i = unbox_handle(inst, r)
-  return [i]
-
-def canon_gc_handle_ref_new(i):
-  inst = current_instance()
-  trap_if(not inst.may_leave)
-  return [HandleRef(inst, i)]
-
-def canon_gc_handle_ref_get(i):
-  inst = current_instance()
-  trap_if(not inst.may_leave)
-  return [inst.handles.get_handle_ref(i)]
-```
-
-
 ### 🔀 `canon {stream,future}.new`
 
 For canonical definitions:
@@ -5282,34 +5107,32 @@ specifies:
   * [`lift($t)` above](#canonopt-validation) defines required options for `read`
   * `memory` is required to be present (unless 🛸 `gc` is present)
 * 🚝 - `async` is allowed to be omitted, otherwise it must be present
-* 🛸 with `gc`, `$future_copy` is given type `(func (param (ref extern) (ref
-  $results)) (result i32))` for `future.read`, where `$results` is
-  `gc_async_results_type($t)`, and `(func (param (ref extern) U) (result i32))`
-  for `future.write`, where `U` is `unpacked_type(gc_storage_type($t))` (and the
+* 🛸 with `gc`, `$future_copy` is given type `(func (param i32 (ref $results))
+  (result i32))` for `future.read`, where `$results` is
+  `gc_async_results_type($t)`, and `(func (param i32 U) (result i32))` for
+  `future.write`, where `U` is `unpacked_type(gc_storage_type($t))` (and the
   `(ref $results)` and `U` parameters are omitted if `$t` is absent)
-* 🛸 with `gc`, `$stream_copy` is given type `(func (param (ref extern) (ref $a)
-  i32 i32) (result i32))`, where `$a` is `(sub final (array (mut
+* 🛸 with `gc`, `$stream_copy` is given type `(func (param i32 (ref $a) i32 i32)
+  (result i32))`, where `$a` is `(sub final (array (mut
   nullable_type(gc_storage_type($t)))))` for `stream.read` and `(sub final
   (array gc_storage_type($t)))` for `stream.write` (each in its own `rec`
-  group), or `(func (param (ref extern) i32) (result i32))` if `$t` is absent
+  group), or `(func (param i32 i32) (result i32))` if `$t` is absent
 
 The implementations of these 4 built-ins all funnel down to a single
 parameterized `copy` function:
 ```python
 def canon_stream_read(stream_t, opts, i, *args):
   if opts.gc:
-    ii = unbox_handle(current_instance(), i)
     gc_args = gc_stream_buffer_args(stream_t, args)
-    return copy(ReadableStreamEnd, WritableGcBuffer, 'lower', stream_t, opts, ii, *gc_args)
+    return copy(ReadableStreamEnd, WritableGcBuffer, 'lower', stream_t, opts, i, *gc_args)
   else:
     [ptr, length] = args
     return copy(ReadableStreamEnd, WritableGuestBuffer, 'lower', stream_t, opts, i, ptr, length)
 
 def canon_stream_write(stream_t, opts, i, *args):
   if opts.gc:
-    ii = unbox_handle(current_instance(), i)
     gc_args = gc_stream_buffer_args(stream_t, args)
-    return copy(WritableStreamEnd, ReadableGcBuffer, 'lift', stream_t, opts, ii, *gc_args)
+    return copy(WritableStreamEnd, ReadableGcBuffer, 'lift', stream_t, opts, i, *gc_args)
   else:
     [ptr, length] = args
     return copy(WritableStreamEnd, ReadableGuestBuffer, 'lift', stream_t, opts, i, ptr, length)
@@ -5324,20 +5147,18 @@ def gc_stream_buffer_args(stream_t, args):
 
 def canon_future_read(future_t, opts, i, ptr_or_cell = None):
   if opts.gc:
-    ii = unbox_handle(current_instance(), i)
     if future_t.t is None:
       assert(ptr_or_cell is None)
       elems = None
     else:
       elems = ptr_or_cell.fields
-    return copy(ReadableFutureEnd, WritableGcBuffer, 'lower', future_t, opts, ii, elems, 0, 1)
+    return copy(ReadableFutureEnd, WritableGcBuffer, 'lower', future_t, opts, i, elems, 0, 1)
   else:
     return copy(ReadableFutureEnd, WritableGuestBuffer, 'lower', future_t, opts, i, ptr_or_cell, 1)
 
 def canon_future_write(future_t, opts, i, ptr_or_v = None):
   if opts.gc:
-    ii = unbox_handle(current_instance(), i)
-    return copy(WritableFutureEnd, ReadableGcValueBuffer, 'lift', future_t, opts, ii, ptr_or_v)
+    return copy(WritableFutureEnd, ReadableGcValueBuffer, 'lift', future_t, opts, i, ptr_or_v)
   else:
     return copy(WritableFutureEnd, ReadableGuestBuffer, 'lift', future_t, opts, i, ptr_or_v, 1)
 
@@ -5567,96 +5388,6 @@ def forward(ReadableEndT, WritableEndT, stream_or_future_t, ri, wi):
   trap_if(writable_end.in_waitable_set())
   End.forward(readable_end, writable_end)
   return []
-```
-
-
-### 🛸 `canon gc.{stream,future}.*`
-
-For canonical definitions:
-```wat
-(canon gc.stream.new $stream_t (core func $f))
-(canon gc.stream.cancel-read $stream_t $async? (core func $f))
-(canon gc.stream.cancel-write $stream_t $async? (core func $f))
-(canon gc.stream.drop-readable $stream_t (core func $f))
-(canon gc.stream.drop-writable $stream_t (core func $f))
-(canon gc.stream.forward $stream_t (core func $f))
-(canon gc.future.new $future_t (core func $f))
-(canon gc.future.cancel-read $future_t $async? (core func $f))
-(canon gc.future.cancel-write $future_t $async? (core func $f))
-(canon gc.future.drop-readable $future_t (core func $f))
-(canon gc.future.drop-writable $future_t (core func $f))
-(canon gc.future.forward $future_t (core func $f))
-```
-validation specifies all the same rules as the non-`gc`-prefixed versions of
-these built-ins, except as follows:
-* `gc.{stream,future}.cancel-{read,write}`: `$f` is given type
-  `(func (param (ref extern)) (result i32))`
-* `gc.{stream,future}.drop-{readable,writable}`: `$f` is given type
-  `(func (param (ref extern)))`
-* `gc.{stream,future}.forward`: `$f` is given type
-  `(func (param $ri (ref extern)) (param $wi (ref extern)))`
-* `gc.{stream,future}.new`: `$f` is given type
-  `(func (result (ref extern) (ref extern)))` (the readable end, then the
-  writable end)
-
-These are the 🛸 GC versions of the `stream.*` and `future.*` built-ins, which
-operate on boxed `(ref extern)` ends instead of `i32` ends. `new` returns the
-readable end followed by the writable end.
-```python
-def canon_gc_stream_new(stream_t):
-  [packed] = canon_stream_new(stream_t)
-  return box_new_ends(current_instance(), packed)
-
-def canon_gc_future_new(future_t):
-  [packed] = canon_future_new(future_t)
-  return box_new_ends(current_instance(), packed)
-
-def box_new_ends(inst, packed):
-  readable_index = packed & 0xffff_ffff
-  writable_index = packed >> 32
-  return [HandleRef(inst, readable_index), HandleRef(inst, writable_index)]
-
-def canon_gc_stream_cancel_read(stream_t, async_, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_stream_cancel_read(stream_t, async_, i)
-
-def canon_gc_stream_cancel_write(stream_t, async_, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_stream_cancel_write(stream_t, async_, i)
-
-def canon_gc_future_cancel_read(future_t, async_, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_future_cancel_read(future_t, async_, i)
-
-def canon_gc_future_cancel_write(future_t, async_, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_future_cancel_write(future_t, async_, i)
-
-def canon_gc_stream_drop_readable(stream_t, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_stream_drop_readable(stream_t, i)
-
-def canon_gc_stream_drop_writable(stream_t, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_stream_drop_writable(stream_t, i)
-
-def canon_gc_future_drop_readable(future_t, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_future_drop_readable(future_t, i)
-
-def canon_gc_future_drop_writable(future_t, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_future_drop_writable(future_t, i)
-
-def canon_gc_stream_forward(stream_t, rr, wr):
-  ri = unbox_handle(current_instance(), rr)
-  wi = unbox_handle(current_instance(), wr)
-  return canon_stream_forward(stream_t, ri, wi)
-
-def canon_gc_future_forward(future_t, rr, wr):
-  ri = unbox_handle(current_instance(), rr)
-  wi = unbox_handle(current_instance(), wr)
-  return canon_future_forward(future_t, ri, wi)
 ```
 
 
@@ -6013,38 +5744,25 @@ through `ptr`.
 
 For a canonical definition:
 ```wat
-(canon error-context.drop (core func $f))
+(canon error-context.drop $opts (core func $f))
 ```
 validation specifies:
+* `$opts` may only contain 🛸 `gc`
 * `$f` is given type `(func (param i32))`
+  * 🛸 with `gc`, the parameter is `(ref extern)` instead of `i32`
 
 Calling `$f` calls the following function, which drops the error context value
-at the given index from the current component instance's `handles` table:
+at the given index from the current component instance's `handles` table
+(after unboxing the index from its `HandleRef` with 🛸 `gc`):
 ```python
-def canon_error_context_drop(i):
+def canon_error_context_drop(opts, i):
   inst = current_instance()
   trap_if(not inst.may_leave)
+  if opts.gc:
+    i = unbox_handle(inst, i)
   errctx = inst.handles.remove(i)
   trap_if(not isinstance(errctx, ErrorContext))
   return []
-```
-
-
-### 🛸 `canon gc.error-context.drop`
-
-For a canonical definition:
-```wat
-(canon gc.error-context.drop (core func $f))
-```
-validation specifies:
-* `$f` is given type `(func (param (ref extern)))`
-
-This is the 🛸 GC version of `error-context.drop`, which operates on a boxed
-`(ref extern)` error context instead of an `i32` index.
-```python
-def canon_gc_error_context_drop(r):
-  i = unbox_handle(current_instance(), r)
-  return canon_error_context_drop(i)
 ```
 
 

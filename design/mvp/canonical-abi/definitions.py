@@ -808,9 +808,8 @@ class Table:
       return self.array[i].handle_ref
 
   def set_handle_ref(self, i, r):
-    trap_if(i >= len(self.array))
-    trap_if(self.array[i] is None)
-    trap_if(self.array[i].handle_ref is not None)
+    assert(self.array[i] is not None)
+    assert(self.array[i].handle_ref is None)
     self.array[i].handle_ref = r
 
 ### Resource State
@@ -1496,8 +1495,8 @@ def gc_storage_type(cx, t):
     case VariantType(cases)                 : return gc_variant_type(cx, cases)
     case FlagsType(labels)                  : return gc_packed_int_type(elem_size_flags(labels))
     case BorrowType()                       : return gc_borrow_type(cx, t)
-    case OwnType() | StreamType() | FutureType() | ErrorContextType():
-      return EXTERNREF
+    case StreamType() | FutureType()        : return 'i32'
+    case OwnType() | ErrorContextType()     : return EXTERNREF
 
 def gc_borrow_type(cx, borrowt):
   if pass_rep_not_handle(cx, borrowt):
@@ -2093,7 +2092,7 @@ def flatten_functype(cx, ft):
           if len(flat_params) > MAX_FLAT_PARAMS:
             flat_params = [gc_storage_type(cx.reverse_direction(), TupleType(ft.param_types()))]
           if cx.opts.callback:
-            flat_results = ['i32', nullable_type(EXTERNREF)]
+            flat_results = ['i32']
           else:
             flat_results = []
         case 'lower':
@@ -2102,7 +2101,7 @@ def flatten_functype(cx, ft):
           if len(flat_results) > 0:
             [result_type] = ft.result_type()
             flat_params += [CoreRefType(gc_async_results_type(cx, result_type))]
-          flat_results = ['i32', nullable_type(EXTERNREF)]
+          flat_results = ['i32']
     return CoreFuncType(flat_params, flat_results)
   else:
     if not cx.opts.async_:
@@ -2153,7 +2152,7 @@ def flatten_type(cx, t):
     case FlagsType(labels)                : return ['i32']
     case OwnType()                        : return [handle_type(cx)]
     case BorrowType()                     : return flatten_borrow(cx, t)
-    case StreamType() | FutureType()      : return [handle_type(cx)]
+    case StreamType() | FutureType()      : return ['i32']
 
 def flatten_string(cx):
   if cx.opts.gc:
@@ -2245,8 +2244,8 @@ def lift_flat(cx, vi, t):
     case FlagsType(labels)  : return lift_flat_flags(vi, labels)
     case OwnType()          : return lift_own(cx, lift_flat_handle(cx, vi), t)
     case BorrowType()       : return lift_borrow(cx, lift_flat_handle(cx, vi), t)
-    case StreamType(t)      : return lift_stream(cx, lift_flat_handle(cx, vi), t)
-    case FutureType(t)      : return lift_future(cx, lift_flat_handle(cx, vi), t)
+    case StreamType(t)      : return lift_stream(cx, vi.next('i32'), t)
+    case FutureType(t)      : return lift_future(cx, vi.next('i32'), t)
 
 def lift_flat_unsigned(vi, core_width, t_width):
   i = vi.next('i' + str(core_width))
@@ -2426,8 +2425,8 @@ def lift_gc_value(cx, v, t):
     case FlagsType(labels)  : return unpack_flags_from_int(v, labels)
     case BorrowType()       : return lift_borrow(cx, unbox_handle(cx.inst, v), t)
     case OwnType()          : return lift_own(cx, unbox_handle(cx.inst, v), t)
-    case StreamType(t)      : return lift_stream(cx, unbox_handle(cx.inst, v), t)
-    case FutureType(t)      : return lift_future(cx, unbox_handle(cx.inst, v), t)
+    case StreamType(t)      : return lift_stream(cx, v, t)
+    case FutureType(t)      : return lift_future(cx, v, t)
     case ErrorContextType() : return lift_error_context(cx, unbox_handle(cx.inst, v))
 
 def lift_gc_record(cx, s, fields):
@@ -2460,8 +2459,8 @@ def lower_flat(cx, v, t):
     case FlagsType(labels)  : return lower_flat_flags(v, labels)
     case OwnType()          : return lower_flat_own(cx, v, t)
     case BorrowType()       : return lower_flat_borrow(cx, v, t)
-    case StreamType(t)      : return [lower_flat_handle(cx, lower_stream(cx, v, t))]
-    case FutureType(t)      : return [lower_flat_handle(cx, lower_future(cx, v, t))]
+    case StreamType(t)      : return [lower_stream(cx, v, t)]
+    case FutureType(t)      : return [lower_future(cx, v, t)]
 
 def lower_flat_signed(i, core_bits):
   return [lower_signed(i, core_bits)]
@@ -2595,8 +2594,8 @@ def lower_gc_value(cx, v, t):
     case FlagsType(labels)  : return pack_flags_into_int(v, labels)
     case BorrowType()       : return lower_gc_borrow(cx, v, t)
     case OwnType()          : return HandleRef(cx.inst, add_own(cx, v, t))
-    case StreamType(t)      : return HandleRef(cx.inst, lower_stream(cx, v, t))
-    case FutureType(t)      : return HandleRef(cx.inst, lower_future(cx, v, t))
+    case StreamType(t)      : return lower_stream(cx, v, t)
+    case FutureType(t)      : return lower_future(cx, v, t)
     case ErrorContextType() : return HandleRef(cx.inst, lower_error_context(cx, v))
 
 def lower_gc_borrow(cx, rep_val, borrowt):
@@ -2700,12 +2699,8 @@ def canon_lift(callee, ft, opts, inst, on_start, on_resolve) -> OnCancel:
       task.exit_implicit_thread()
       return
 
-    if opts.gc:
-      [code, sr] = call_and_trap_on_throw(callee, flat_args)
-      code,si = unpack_gc_callback_result(inst, code, sr)
-    else:
-      [packed] = call_and_trap_on_throw(callee, flat_args)
-      code,si = unpack_callback_result(packed)
+    [packed] = call_and_trap_on_throw(callee, flat_args)
+    code,si = unpack_callback_result(packed)
     while code != CallbackCode.EXIT:
       if thread.task.deliver_pending_cancel():
         event = (EventCode.TASK_CANCELLED, 0, 0)
@@ -2729,13 +2724,9 @@ def canon_lift(callee, ft, opts, inst, on_start, on_resolve) -> OnCancel:
         assert(inst.exclusive_thread is None)
         thread.cancellable = False
         inst.exclusive_thread = task.implicit_thread
-      if opts.gc:
-        [code, sr] = call_and_trap_on_throw(opts.callback, unpack_gc_event(inst, event))
-        code,si = unpack_gc_callback_result(inst, code, sr)
-      else:
-        event_code, p1, p2 = event
-        [packed] = call_and_trap_on_throw(opts.callback, [event_code, p1, p2])
-        code,si = unpack_callback_result(packed)
+      event_code, p1, p2 = event
+      [packed] = call_and_trap_on_throw(opts.callback, [event_code, p1, p2])
+      code,si = unpack_callback_result(packed)
     task.exit_implicit_thread()
     return
 
@@ -2761,14 +2752,6 @@ def unpack_callback_result(packed):
   assert(packed < 2**32)
   assert(Table.MAX_LENGTH < 2**28)
   waitable_set_index = packed >> 4
-  return (CallbackCode(code), waitable_set_index)
-
-def unpack_gc_callback_result(inst, code, sr):
-  trap_if(code > CallbackCode.MAX)
-  if code == CallbackCode.WAIT and sr is not None:
-    waitable_set_index = unbox_handle(inst, sr)
-  else:
-    waitable_set_index = 0
   return (CallbackCode(code), waitable_set_index)
 
 def call_and_trap_on_throw(callee, args):
@@ -2831,10 +2814,7 @@ def canon_lower(callee, ft, opts, flat_args: list[CoreValType]) -> list[CoreValT
     if subtask.resolved():
       subtask.deliver_resolve()
       assert(subtask.flat_results == [])
-      if opts.gc:
-        return [Subtask.State.RETURNED, None]
-      else:
-        return [Subtask.State.RETURNED]
+      return [Subtask.State.RETURNED]
     else:
       subtaski = thread.task.inst.handles.add(subtask)
       def on_progress():
@@ -2846,39 +2826,41 @@ def canon_lower(callee, ft, opts, flat_args: list[CoreValType]) -> list[CoreValT
       maybe_on_progress = on_progress
       assert(0 < subtaski <= Table.MAX_LENGTH < 2**28)
       assert(0 <= subtask.state < 2**4)
-      if opts.gc:
-        return [subtask.state | (subtaski << 4), HandleRef(thread.task.inst, subtaski)]
-      else:
-        return [subtask.state | (subtaski << 4)]
+      return [subtask.state | (subtaski << 4)]
 
 ### `canon resource.new`
 
-def canon_resource_new(rt, rep_val):
+def canon_resource_new(rt, opts, rep_val):
   inst = current_instance()
   trap_if(not inst.may_leave)
   h = ResourceHandle(rt, rep_val, own = True)
   i = inst.handles.add(h)
-  return [i]
+  if opts.gc:
+    return [HandleRef(inst, i)]
+  else:
+    return [i]
 
 ### `canon resource.drop`
 
-def canon_resource_drop(rt, i):
+def canon_resource_drop(rt, opts, i):
   inst = current_instance()
   trap_if(not inst.may_leave)
+  if opts.gc:
+    i = unbox_handle(inst, i)
   h = inst.handles.remove(i)
   trap_if(not isinstance(h, ResourceHandle))
   trap_if(h.rt is not rt)
   trap_if(h.num_lends != 0)
   if h.own:
     assert(h.borrow_scope is None)
-    opts = CanonicalOptions(async_ = False)
+    dtor_opts = CanonicalOptions(async_ = False)
     ft = FuncType([], [], async_ = False)
     if rt.dtor is not None:
       dtor = lambda _: rt.dtor([h.rep_val])
     else:
       dtor = lambda _: []
-    callee = inst.store.lift(dtor, ft, opts, rt.impl_inst)
-    caller = inst.store.lower(callee, ft, opts, inst)
+    callee = inst.store.lift(dtor, ft, dtor_opts, rt.impl_inst)
+    caller = inst.store.lower(callee, ft, dtor_opts, inst)
     caller([])
   else:
     h.borrow_scope.num_borrows -= 1
@@ -2886,26 +2868,14 @@ def canon_resource_drop(rt, i):
 
 ### `canon resource.rep`
 
-def canon_resource_rep(rt, i):
+def canon_resource_rep(rt, opts, i):
   inst = current_instance()
+  if opts.gc:
+    i = unbox_handle(inst, i)
   h = inst.handles.get(i)
   trap_if(not isinstance(h, ResourceHandle))
   trap_if(h.rt is not rt)
   return [h.rep_val]
-
-### 🛸 `canon gc.resource.{new,drop,rep}`
-
-def canon_gc_resource_new(rt, rep_val):
-  [i] = canon_resource_new(rt, rep_val)
-  return [HandleRef(current_instance(), i)]
-
-def canon_gc_resource_drop(rt, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_resource_drop(rt, i)
-
-def canon_gc_resource_rep(rt, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_resource_rep(rt, i)
 
 ### 🔀 `canon context.get`
 
@@ -2975,17 +2945,20 @@ def canon_waitable_set_new():
 
 ### 🔀 `canon waitable-set.wait`
 
-def canon_waitable_set_wait(mem, si, ptr):
+def canon_waitable_set_wait(opts, si, ptr = None):
   inst = current_instance()
   trap_if(not inst.may_leave)
   wset = inst.handles.get(si)
   trap_if(not isinstance(wset, WaitableSet))
   event = wset.wait()
-  return unpack_event(mem, inst, ptr, event)
+  return unpack_event(opts, inst, ptr, event)
 
-def unpack_event(mem, inst, ptr, e: EventTuple):
+def unpack_event(opts, inst, ptr, e: EventTuple):
   event, p1, p2 = e
-  cx = LiftLowerContext('lower', LiftLowerOptions(memory = mem), inst)
+  if opts.gc:
+    assert(ptr is None)
+    return [event, p1, p2]
+  cx = LiftLowerContext('lower', opts, inst)
   trap_if(ptr != align_to(ptr, 4))
   trap_if(ptr + 8 > len(cx.opts.memory))
   store(cx, p1, U32Type(), ptr)
@@ -2994,13 +2967,13 @@ def unpack_event(mem, inst, ptr, e: EventTuple):
 
 ### 🔀 `canon waitable-set.poll`
 
-def canon_waitable_set_poll(mem, si, ptr):
+def canon_waitable_set_poll(opts, si, ptr = None):
   inst = current_instance()
   trap_if(not inst.may_leave)
   wset = inst.handles.get(si)
   trap_if(not isinstance(wset, WaitableSet))
   event = wset.poll()
-  return unpack_event(mem, inst, ptr, event)
+  return unpack_event(opts, inst, ptr, event)
 
 ### 🔀 `canon waitable-set.drop`
 
@@ -3064,78 +3037,6 @@ def canon_subtask_drop(i):
   s.drop()
   return []
 
-### 🛸 `canon gc.{waitable-set,waitable,subtask}.*`
-
-def canon_gc_waitable_set_new():
-  [si] = canon_waitable_set_new()
-  return [HandleRef(current_instance(), si)]
-
-def canon_gc_waitable_set_wait(r):
-  inst = current_instance()
-  si = unbox_handle(inst, r)
-  trap_if(not inst.may_leave)
-  wset = inst.handles.get(si)
-  trap_if(not isinstance(wset, WaitableSet))
-  event = wset.wait()
-  return unpack_gc_event(inst, event)
-
-def canon_gc_waitable_set_poll(r):
-  inst = current_instance()
-  si = unbox_handle(inst, r)
-  trap_if(not inst.may_leave)
-  wset = inst.handles.get(si)
-  trap_if(not isinstance(wset, WaitableSet))
-  event = wset.poll()
-  return unpack_gc_event(inst, event)
-
-def unpack_gc_event(inst, e: EventTuple):
-  event, p1, p2 = e
-  if p1 == 0:
-    w = None
-  else:
-    w = inst.handles.get_handle_ref(p1)
-    if w is None:
-      w = HandleRef(inst, p1)
-  return [event, p2, w]
-
-def canon_gc_waitable_set_drop(r):
-  i = unbox_handle(current_instance(), r)
-  return canon_waitable_set_drop(i)
-
-def canon_gc_waitable_join(wr, sr):
-  wi = unbox_handle(current_instance(), wr)
-  if sr is None:
-    si = 0
-  else:
-    si = unbox_handle(current_instance(), sr)
-  return canon_waitable_join(wi, si)
-
-def canon_gc_subtask_cancel(async_, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_subtask_cancel(async_, i)
-
-def canon_gc_subtask_drop(r):
-  i = unbox_handle(current_instance(), r)
-  return canon_subtask_drop(i)
-
-### 🛸 `canon gc.handle-ref.{index,new,get}`
-
-def canon_gc_handle_ref_index(r):
-  inst = current_instance()
-  trap_if(not inst.may_leave)
-  i = unbox_handle(inst, r)
-  return [i]
-
-def canon_gc_handle_ref_new(i):
-  inst = current_instance()
-  trap_if(not inst.may_leave)
-  return [HandleRef(inst, i)]
-
-def canon_gc_handle_ref_get(i):
-  inst = current_instance()
-  trap_if(not inst.may_leave)
-  return [inst.handles.get_handle_ref(i)]
-
 ### 🔀 `canon {stream,future}.new`
 
 def canon_stream_new(stream_t):
@@ -3158,18 +3059,16 @@ def canon_future_new(future_t):
 
 def canon_stream_read(stream_t, opts, i, *args):
   if opts.gc:
-    ii = unbox_handle(current_instance(), i)
     gc_args = gc_stream_buffer_args(stream_t, args)
-    return copy(ReadableStreamEnd, WritableGcBuffer, 'lower', stream_t, opts, ii, *gc_args)
+    return copy(ReadableStreamEnd, WritableGcBuffer, 'lower', stream_t, opts, i, *gc_args)
   else:
     [ptr, length] = args
     return copy(ReadableStreamEnd, WritableGuestBuffer, 'lower', stream_t, opts, i, ptr, length)
 
 def canon_stream_write(stream_t, opts, i, *args):
   if opts.gc:
-    ii = unbox_handle(current_instance(), i)
     gc_args = gc_stream_buffer_args(stream_t, args)
-    return copy(WritableStreamEnd, ReadableGcBuffer, 'lift', stream_t, opts, ii, *gc_args)
+    return copy(WritableStreamEnd, ReadableGcBuffer, 'lift', stream_t, opts, i, *gc_args)
   else:
     [ptr, length] = args
     return copy(WritableStreamEnd, ReadableGuestBuffer, 'lift', stream_t, opts, i, ptr, length)
@@ -3184,20 +3083,18 @@ def gc_stream_buffer_args(stream_t, args):
 
 def canon_future_read(future_t, opts, i, ptr_or_cell = None):
   if opts.gc:
-    ii = unbox_handle(current_instance(), i)
     if future_t.t is None:
       assert(ptr_or_cell is None)
       elems = None
     else:
       elems = ptr_or_cell.fields
-    return copy(ReadableFutureEnd, WritableGcBuffer, 'lower', future_t, opts, ii, elems, 0, 1)
+    return copy(ReadableFutureEnd, WritableGcBuffer, 'lower', future_t, opts, i, elems, 0, 1)
   else:
     return copy(ReadableFutureEnd, WritableGuestBuffer, 'lower', future_t, opts, i, ptr_or_cell, 1)
 
 def canon_future_write(future_t, opts, i, ptr_or_v = None):
   if opts.gc:
-    ii = unbox_handle(current_instance(), i)
-    return copy(WritableFutureEnd, ReadableGcValueBuffer, 'lift', future_t, opts, ii, ptr_or_v)
+    return copy(WritableFutureEnd, ReadableGcValueBuffer, 'lift', future_t, opts, i, ptr_or_v)
   else:
     return copy(WritableFutureEnd, ReadableGuestBuffer, 'lift', future_t, opts, i, ptr_or_v, 1)
 
@@ -3303,63 +3200,6 @@ def forward(ReadableEndT, WritableEndT, stream_or_future_t, ri, wi):
   trap_if(writable_end.in_waitable_set())
   End.forward(readable_end, writable_end)
   return []
-
-### 🛸 `canon gc.{stream,future}.*`
-
-def canon_gc_stream_new(stream_t):
-  [packed] = canon_stream_new(stream_t)
-  return box_new_ends(current_instance(), packed)
-
-def canon_gc_future_new(future_t):
-  [packed] = canon_future_new(future_t)
-  return box_new_ends(current_instance(), packed)
-
-def box_new_ends(inst, packed):
-  readable_index = packed & 0xffff_ffff
-  writable_index = packed >> 32
-  return [HandleRef(inst, readable_index), HandleRef(inst, writable_index)]
-
-def canon_gc_stream_cancel_read(stream_t, async_, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_stream_cancel_read(stream_t, async_, i)
-
-def canon_gc_stream_cancel_write(stream_t, async_, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_stream_cancel_write(stream_t, async_, i)
-
-def canon_gc_future_cancel_read(future_t, async_, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_future_cancel_read(future_t, async_, i)
-
-def canon_gc_future_cancel_write(future_t, async_, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_future_cancel_write(future_t, async_, i)
-
-def canon_gc_stream_drop_readable(stream_t, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_stream_drop_readable(stream_t, i)
-
-def canon_gc_stream_drop_writable(stream_t, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_stream_drop_writable(stream_t, i)
-
-def canon_gc_future_drop_readable(future_t, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_future_drop_readable(future_t, i)
-
-def canon_gc_future_drop_writable(future_t, r):
-  i = unbox_handle(current_instance(), r)
-  return canon_future_drop_writable(future_t, i)
-
-def canon_gc_stream_forward(stream_t, rr, wr):
-  ri = unbox_handle(current_instance(), rr)
-  wi = unbox_handle(current_instance(), wr)
-  return canon_stream_forward(stream_t, ri, wi)
-
-def canon_gc_future_forward(future_t, rr, wr):
-  ri = unbox_handle(current_instance(), rr)
-  wi = unbox_handle(current_instance(), wr)
-  return canon_future_forward(future_t, ri, wi)
 
 ### 🧵 `canon thread.index`
 
@@ -3507,18 +3347,14 @@ def canon_error_context_debug_message(opts, i, ptr = None):
 
 ### 📝 `canon error-context.drop`
 
-def canon_error_context_drop(i):
+def canon_error_context_drop(opts, i):
   inst = current_instance()
   trap_if(not inst.may_leave)
+  if opts.gc:
+    i = unbox_handle(inst, i)
   errctx = inst.handles.remove(i)
   trap_if(not isinstance(errctx, ErrorContext))
   return []
-
-### 🛸 `canon gc.error-context.*`
-
-def canon_gc_error_context_drop(r):
-  i = unbox_handle(current_instance(), r)
-  return canon_error_context_drop(i)
 
 ### 🛸 `canon array.new-{array,memory,table}`
 

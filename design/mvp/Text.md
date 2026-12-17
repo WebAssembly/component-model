@@ -725,7 +725,8 @@ In the Component Model, by default handles are lifted-from and lowered-into
 `i32` values that index an encapsulated per-component-instance table that is
 maintained by the canonical function definitions described
 [below](#canonical-definitions). Alternatively, when the the 🛸 `gc` `canonopt`
-is provided, handles are lifted from and lowered into `(ref extern)` values.
+is provided, resource handles are lifted from and lowered into `(ref extern)`
+values.
 
 The uniqueness and dropping conditions mentioned above are enforced at runtime
 by the Component Model through these canonical definitions. The `typeidx`
@@ -1510,24 +1511,14 @@ validated to have the following core function type:
       (param $payload i32)
       (result $done i32))
 ```
-With 🛸 `gc`, the `callback` instead has type
-```wat
-(func (param $event i32)
-      (param $payload i32)
-      (param $waitable (ref null extern))
-      (result $done i32)
-      (result $waitable-set (ref null extern)))
-```
-and it receives the event code, payload, and waitable (if any); it returns the
-callback code and the waitable set (if waiting).
-
 Again, see the [concurrency explainer] for more details.
 
 🛸 The `gc` option may be used to opt into a [GC]-based ABI that uses references
 to managed objects, rather than a linear memory-based ABI that uses pointers. It
 cannot be combined with the `memory` option (and therefore, not with `realloc`
 either). `list`s become `array`s, `record`s with too many flat values and
-`variant`s with payloads become `struct`s, and handles become `(ref extern)`s.
+`variant`s with payloads become `struct`s, and resource handles and
+`error-context`s become `(ref extern)`s.
 
 Based on this description of the AST, the [Canonical ABI explainer] gives a
 detailed walkthrough of the static and dynamic semantics of `lift` and `lower`.
@@ -1619,9 +1610,9 @@ dynamically interact with Canonical ABI entities like resources,
 [threads, tasks, subtasks, waitable sets, streams and futures](Concurrency.md).
 ```ebnf
 canon ::= ...
-        | (canon resource.new <typeidx> (core func <id>?))
-        | (canon resource.drop <typeidx> (core func <id>?))
-        | (canon resource.rep <typeidx> (core func <id>?))
+        | (canon resource.new <typeidx> gc? (core func <id>?))
+        | (canon resource.drop <typeidx> gc? (core func <id>?))
+        | (canon resource.rep <typeidx> gc? (core func <id>?))
         | (canon context.get <core:valtype> <u32> (core func <id>?)) 🔀
         | (canon context.set <core:valtype> <u32> (core func <id>?)) 🔀
         | (canon backpressure.inc (core func <id>?)) 🔀
@@ -1630,7 +1621,9 @@ canon ::= ...
         | (canon task.cancel (core func <id>?)) 🔀
         | (canon waitable-set.new (core func <id>?)) 🔀
         | (canon waitable-set.wait (memory core-prefix(<core:memoryidx>)) (core func <id>?)) 🔀
+        | (canon waitable-set.wait gc (core func <id>?)) 🛸
         | (canon waitable-set.poll (memory core-prefix(<core:memoryidx>)) (core func <id>?)) 🔀
+        | (canon waitable-set.poll gc (core func <id>?)) 🛸
         | (canon waitable-set.drop (core func <id>?)) 🔀
         | (canon waitable.join (core func <id>?)) 🔀
         | (canon subtask.cancel async? (core func <id>?)) 🔀
@@ -1662,36 +1655,10 @@ canon ::= ...
         | (canon thread.yield-then-promote (core func <id>?)) 🧵
         | (canon error-context.new <canonopt>* (core func <id>?)) 📝
         | (canon error-context.debug-message <canonopt>* (core func <id>?)) 📝
-        | (canon error-context.drop (core func <id>?)) 📝
+        | (canon error-context.drop gc? (core func <id>?)) 📝
         | (canon thread.spawn-ref shared? core-prefix(<core:typeidx>) (core func <id>?)) 🧵②
         | (canon thread.spawn-indirect shared? core-prefix(<core:typeidx>) core-prefix(<core:tableidx>) (core func <id>?)) 🧵②
         | (canon thread.available-parallelism shared? (core func <id>?)) 🧵②
-        | (canon gc.resource.new <typeidx> (core func <id>?)) 🛸
-        | (canon gc.resource.drop <typeidx> (core func <id>?)) 🛸
-        | (canon gc.resource.rep <typeidx> (core func <id>?)) 🛸
-        | (canon gc.waitable-set.new (core func <id>?)) 🛸
-        | (canon gc.waitable-set.wait (core func <id>?)) 🛸
-        | (canon gc.waitable-set.poll (core func <id>?)) 🛸
-        | (canon gc.waitable-set.drop (core func <id>?)) 🛸
-        | (canon gc.waitable.join (core func <id>?)) 🛸
-        | (canon gc.subtask.cancel async? (core func <id>?)) 🛸
-        | (canon gc.subtask.drop (core func <id>?)) 🛸
-        | (canon gc.handle-ref.index (core func <id>?)) 🛸
-        | (canon gc.handle-ref.new (core func <id>?)) 🛸
-        | (canon gc.handle-ref.get (core func <id>?)) 🛸
-        | (canon gc.stream.new <typeidx> (core func <id>?)) 🛸
-        | (canon gc.stream.cancel-read <typeidx> async? (core func <id>?)) 🛸
-        | (canon gc.stream.cancel-write <typeidx> async? (core func <id>?)) 🛸
-        | (canon gc.stream.drop-readable <typeidx> (core func <id>?)) 🛸
-        | (canon gc.stream.drop-writable <typeidx> (core func <id>?)) 🛸
-        | (canon gc.stream.forward <typeidx> (core func <id>?)) 🛸
-        | (canon gc.future.new <typeidx> (core func <id>?)) 🛸
-        | (canon gc.future.cancel-read <typeidx> async? (core func <id>?)) 🛸
-        | (canon gc.future.cancel-write <typeidx> async? (core func <id>?)) 🛸
-        | (canon gc.future.drop-readable <typeidx> (core func <id>?)) 🛸
-        | (canon gc.future.drop-writable <typeidx> (core func <id>?)) 🛸
-        | (canon gc.future.forward <typeidx> (core func <id>?)) 🛸
-        | (canon gc.error-context.drop (core func <id>?)) 🛸
         | (canon array.new-array core-prefix(<core:typeidx>) core-prefix(<core:typeidx>) (core func <id>?)) 🛸
         | (canon array.new-memory core-prefix(<core:typeidx>) core-prefix(<core:memoryidx>) (core func <id>?)) 🛸
         | (canon array.new-table core-prefix(<core:typeidx>) core-prefix(<core:tableidx>) (core func <id>?)) 🛸
@@ -1777,18 +1744,18 @@ transferring ownership of the newly-created resource to the export's caller.
 
 For details, see [`canon_resource_rep`] in the Canonical ABI explainer.
 
-###### 🛸 `gc.resource.new`, `gc.resource.drop` and `gc.resource.rep`
+###### 🛸 `resource.new`, `resource.drop` and `resource.rep` with `gc`
 
-| Synopsis                                            |                                  |
-| --------------------------------------------------- | -------------------------------- |
-| Canonical ABI signature for `gc.resource.new`       | `[rep: T.rep] -> [(ref extern)]` |
-| Canonical ABI signature for `gc.resource.drop`      | `[t:(ref extern)] -> []`         |
-| Canonical ABI signature for `gc.resource.rep`       | `[t:(ref extern)] -> [T.rep]`    |
+| Synopsis                                           |                                  |
+| -------------------------------------------------- | -------------------------------- |
+| Canonical ABI signature for `resource.new` + `gc`  | `[rep: T.rep] -> [(ref extern)]` |
+| Canonical ABI signature for `resource.drop` + `gc` | `[t:(ref extern)] -> []`         |
+| Canonical ABI signature for `resource.rep` + `gc`  | `[t:(ref extern)] -> [T.rep]`    |
 
-These are the same as `resource.{new,drop,rep}`, except that they operate on
-`(ref extern)` handles instead of `i32` handles.
+When the `gc` immediate is present, `resource.{new,drop,rep}` behave the same
+except that they operate on `(ref extern)` handles instead of `i32` handles.
 
-For details, see [`canon_gc_resource_new`] in the Canonical ABI explainer.
+For details, see [`canon_resource_new`] in the Canonical ABI explainer.
 
 ##### 🔀🧵 Concurrency built-ins
 
@@ -2051,52 +2018,18 @@ resolution (via `waitable-set.{wait,poll}` or `callback` event).
 
 For details, see [`canon_subtask_drop`] in the Canonical ABI explainer.
 
-###### 🛸 `gc.waitable-set.*`, `gc.waitable.join` and `gc.subtask.*`
+###### 🛸 `waitable-set.wait` and `waitable-set.poll` with `gc`
 
-| Synopsis                                           |                                                                        |
-| -------------------------------------------------- | ---------------------------------------------------------------------- |
-| Canonical ABI signature for `gc.waitable-set.new`  | `[] -> [(ref extern)]`                                                 |
-| Canonical ABI signature for `gc.waitable-set.wait` | `[s:(ref extern)] -> [event-code:i32 payload:i32 w:(ref null extern)]` |
-| Canonical ABI signature for `gc.waitable-set.poll` | `[s:(ref extern)] -> [event-code:i32 payload:i32 w:(ref null extern)]` |
-| Canonical ABI signature for `gc.waitable-set.drop` | `[s:(ref extern)] -> []`                                               |
-| Canonical ABI signature for `gc.waitable.join`     | `[w:(ref extern) maybe_set:(ref null extern)] -> []`                   |
-| Canonical ABI signature for `gc.subtask.cancel`    | `[subtask:(ref extern)] -> [i32]`                                      |
-| Canonical ABI signature for `gc.subtask.drop`      | `[subtask:(ref extern)] -> []`                                         |
+| Synopsis                                                |                                                            |
+| ------------------------------------------------------- | ---------------------------------------------------------- |
+| Canonical ABI signature for `waitable-set.wait` + `gc`  | `[s:i32] -> [event-code:i32 waitable:i32 payload:i32]`     |
+| Canonical ABI signature for `waitable-set.poll` + `gc`  | `[s:i32] -> [event-code:i32 waitable:i32 payload:i32]`     |
 
-These are the GC versions of the `waitable-set.*`, `waitable.join`, and
-`subtask.*` built-ins, which take and return `(ref extern)` handles instead of
-`i32` handles.
+When `gc` is given instead of `memory`, `waitable-set.{wait,poll}` behave the
+same except that, instead of storing the waitable index and payload into
+linear memory, they return them as additional `i32` results.
 
-For `gc.waitable.join`, a null `maybe_set` removes the waitable from its set
-(same as passing zero to `waitable.join` does).
-
-For `gc.waitable-set.{wait,poll}`, the `event-code:i32` and `payload:i32`
-results are identical to the event code and payload of the non-`gc.`-prefixed
-versions. They additionally return a `(ref null extern)`, which is the waitable
-in the set that the event applies to, if any, otherwise the reference is
-null. (The `gc.handle-ref.index` canonical definition (see below) can also be
-used to identify which waitable an event is for.)
-
-For details, see [`canon_gc_waitable_set_new`] in the Canonical ABI explainer.
-
-###### 🛸 `gc.handle-ref.index`, `gc.handle-ref.new` and `gc.handle-ref.get`
-
-| Synopsis                                          |                                  |
-| ------------------------------------------------- | -------------------------------- |
-| Canonical ABI signature for `gc.handle-ref.index` | `[r:(ref extern)] -> [i32]`      |
-| Canonical ABI signature for `gc.handle-ref.new`   | `[i:i32] -> [(ref extern)]`      |
-| Canonical ABI signature for `gc.handle-ref.get`   | `[i:i32] -> [(ref null extern)]` |
-
-These builtins convert between `i32` handles and `(ref extern)`
-`HandleRef`s. `gc.handle-ref.index` returns the `i32` index of a `(ref extern)`
-`HandleRef` (allowing core wasm to identify, e.g., which waitable an event from
-`gc.waitable-set.{wait,poll}` is for). `gc.handle-ref.new` creates the
-`HandleRef` for a live `i32` handle, returning it as a `(ref extern)`, or raises
-a trap if it already has one. `gc.handle-ref.get` returns the existing
-`HandleRef` for an `i32` handle as a `(ref null extern)`, or the null reference
-if there is none.
-
-For details, see [`canon_gc_handle_ref_index`] in the Canonical ABI explainer.
+For details, see [`canon_waitable_set_wait`] in the Canonical ABI explainer.
 
 ###### 🔀 `stream.new` and `future.new`
 
@@ -2130,10 +2063,10 @@ For details, see [Streams and Futures] in the concurrency explainer and
 | Approximate WIT signature for `stream.write` | (n/a)           | `func<stream<T?>,memory>(e: writable-stream-end<T?>, b: readable-buffer<T>?) -> option<stream-result>`                                  |
 | Canonical ABI signature for `stream.read`    |                 | `[readable-stream-end:i32 ptr:memory.addrtype num:memory.addrtype] -> [memory.addrtype]`                                                |
 | Canonical ABI signature for `stream.write`   |                 | `[writable-stream-end:i32 ptr:memory.addrtype num:memory.addrtype] -> [memory.addrtype]`                                                |
-| Canonical ABI signature for `stream.read`    | 🛸 `gc`         | `[readable-stream-end:(ref extern) b:(ref (sub final (array (mut nullable_type(gc_storage_type(T)))))) offset:i32 length:i32] -> [i32]` |
-| Canonical ABI signature for `stream.write`   | 🛸 `gc`         | `[writable-stream-end:(ref extern) b:(ref (sub final (array gc_storage_type(T)))) offset:i32 length:i32] -> [i32]`                      |
-| Canonical ABI signature for `stream.read`    | 🛸 `gc`, no `T` | `[readable-stream-end:(ref extern) length:i32] -> [i32]`                                                                                |
-| Canonical ABI signature for `stream.write`   | 🛸 `gc`, no `T` | `[writable-stream-end:(ref extern) length:i32] -> [i32]`                                                                                |
+| Canonical ABI signature for `stream.read`    | 🛸 `gc`         | `[readable-stream-end:i32 b:(ref (sub final (array (mut nullable_type(gc_storage_type(T)))))) offset:i32 length:i32] -> [i32]`          |
+| Canonical ABI signature for `stream.write`   | 🛸 `gc`         | `[writable-stream-end:i32 b:(ref (sub final (array gc_storage_type(T)))) offset:i32 length:i32] -> [i32]`                               |
+| Canonical ABI signature for `stream.read`    | 🛸 `gc`, no `T` | `[readable-stream-end:i32 length:i32] -> [i32]`                                                                                         |
+| Canonical ABI signature for `stream.write`   | 🛸 `gc`, no `T` | `[writable-stream-end:i32 length:i32] -> [i32]`                                                                                         |
 
 where `stream-result` is defined in WIT as:
 ```wit
@@ -2201,9 +2134,8 @@ bit-packed into a single `memory.addrtype` where:
 🛸 When using `gc`, the `stream.read` function takes a mutable `array`, `i32`
 offset, and `i32` length to write the just-read stream elements into, and
 `stream.write` takes an immutable `array`, `i32` offset, and `i32` length to
-read the to-be-written stream elements from. Instead of an `i32` handle, they
-both take a `(ref extern)` handle. The `i32` result uses the same bit-packing
-as above.
+read the to-be-written stream elements from. The `i32` result uses the same
+bit-packing as above.
 
 For details, see [Streams and Futures] in the concurrency explainer and
 [`canon_stream_read`] in the Canonical ABI explainer.
@@ -2216,10 +2148,10 @@ For details, see [Streams and Futures] in the concurrency explainer and
 | Approximate WIT signature for `future.write` | (n/a)           | `func<future<T?>,memory>(e: writable-future-end<T?>, v: readable-buffer<T; 1>?) -> option<future-write-result>` |
 | Canonical ABI signature for `future.read`    |                 | `[readable-future-end:i32 ptr:memory.addrtype] -> [i32]`                                                        |
 | Canonical ABI signature for `future.write`   |                 | `[writable-future-end:i32 ptr:memory.addrtype] -> [i32]`                                                        |
-| Canonical ABI signature for `future.read`    | 🛸 `gc`         | `[readable-future-end:(ref extern) results:(ref $results)] -> [i32]`                                            |
-| Canonical ABI signature for `future.write`   | 🛸 `gc`         | `[writable-future-end:(ref extern) v:unpacked_type(gc_storage_type(T))] -> [i32]`                               |
-| Canonical ABI signature for `future.read`    | 🛸 `gc`, no `T` | `[readable-future-end:(ref extern)] -> [i32]`                                                                   |
-| Canonical ABI signature for `future.write`   | 🛸 `gc`, no `T` | `[writable-future-end:(ref extern)] -> [i32]`                                                                   |
+| Canonical ABI signature for `future.read`    | 🛸 `gc`         | `[readable-future-end:i32 results:(ref $results)] -> [i32]`                                                     |
+| Canonical ABI signature for `future.write`   | 🛸 `gc`         | `[writable-future-end:i32 v:unpacked_type(gc_storage_type(T))] -> [i32]`                                        |
+| Canonical ABI signature for `future.read`    | 🛸 `gc`, no `T` | `[readable-future-end:i32] -> [i32]`                                                                            |
+| Canonical ABI signature for `future.write`   | 🛸 `gc`, no `T` | `[writable-future-end:i32] -> [i32]`                                                                            |
 
 where `future-{read,write}-result` are defined in WIT as:
 ```wit
@@ -2278,10 +2210,9 @@ represents `none`. And, `future-read-result.cancelled` is encoded
 as the value of `future-write-result.cancelled`, rather than the value implied
 by the `enum` definition above.
 
-🛸 When using `gc`, the `i32` handles are replaced by `(ref extern)` handles,
-and, rather than passing in a pointer to a buffer for `T` to be read from or
-written to, `future.read` takes a `(ref $results)` struct (`final`, no
-supertype, singleton `rec` group, one field of type `(mut
+🛸 When using `gc`, rather than passing in a pointer to a buffer for `T` to be
+read from or written to, `future.read` takes a `(ref $results)` struct
+(`final`, no supertype, singleton `rec` group, one field of type `(mut
 nullable_type(gc_storage_type(T)))`) whose field is overwritten with the
 future's resolved value, and `future.write` takes the value to resolve the
 future with as an argument. The `future-{read,write}-result` bit-packing is
@@ -2356,23 +2287,6 @@ member of a waitable set, or has received its final `dropped` or, for futures,
 
 For details, see [Streams and Futures] in the concurrency explainer and
 [`canon_stream_forward`] in the Canonical ABI explainer.
-
-###### 🛸 `gc.stream.*` and `gc.future.*`
-
-| Synopsis                                                                  |                                                |
-| ------------------------------------------------------------------------- | ---------------------------------------------- |
-| Canonical ABI signature for `gc.{stream,future}.new`                      | `[] -> [read:(ref extern) write:(ref extern)]` |
-| Canonical ABI signature for `gc.{stream,future}.cancel-{read,write}`      | `[e:(ref extern)] -> [i32]`                    |
-| Canonical ABI signature for `gc.{stream,future}.drop-{readable,writable}` | `[end:(ref extern)] -> []`                     |
-| Canonical ABI signature for `gc.{stream,future}.forward`                  | `[r:(ref extern) w:(ref extern)] -> []`        |
-
-These are the same as `stream.*` and `future.*` except that they take and return
-`(ref extern)` handles instead of `i32` handles.
-
-For details, see [`canon_gc_stream_new`] in the Canonical ABI explainer.
-
-> Note: `{stream,future}.{read,write}` are used for both linear-memory and GC
-> ABIs, chosen by the presence of the `gc` `canonopt`.
 
 ###### 🧵 `thread.index`
 
@@ -2639,17 +2553,17 @@ instance's table.
 
 For details, see [`canon_error_context_drop`] in the Canonical ABI explainer.
 
-###### 🛸 `gc.error-context.drop`
+###### 🛸 `error-context.drop` with `gc`
 
-| Synopsis                         |                               |
-| -------------------------------- | ----------------------------- |
-| Approximate WIT signature        | `func(errctx: error-context)` |
-| Canonical ABI signature          | `[errctx:(ref extern)] -> []` |
+| Synopsis                                                |                               |
+| ------------------------------------------------------- | ----------------------------- |
+| Approximate WIT signature                               | `func(errctx: error-context)` |
+| Canonical ABI signature for `error-context.drop` + `gc` | `[errctx:(ref extern)] -> []` |
 
-This is the same as `error-context.drop`, but takes a `(ref extern)` handle
-instead of an `i32` handle.
+When the `gc` immediate is present, `error-context.drop` behaves the same, but
+takes a `(ref extern)` handle instead of an `i32` handle.
 
-For details, see [`canon_gc_error_context_drop`] in the Canonical ABI explainer.
+For details, see [`canon_error_context_drop`] in the Canonical ABI explainer.
 
 ##### 🛸 Array built-ins
 
@@ -3517,19 +3431,14 @@ For some use-case-focused, worked examples, see:
 [`canon_stream_cancel_read`]: CanonicalABI.md#-canon-streamfuturecancel-readwrite
 [`canon_stream_drop_readable`]: CanonicalABI.md#-canon-streamfuturedrop-readablewritable
 [`canon_stream_forward`]: CanonicalABI.md#-canon-streamfutureforward
-[`canon_gc_stream_new`]: CanonicalABI.md#-canon-gcstreamfuture
 [`canon_subtask_cancel`]: CanonicalABI.md#-canon-subtaskcancel
 [`canon_subtask_drop`]: CanonicalABI.md#-canon-subtaskdrop
 [`canon_resource_new`]: CanonicalABI.md#canon-resourcenew
 [`canon_resource_drop`]: CanonicalABI.md#canon-resourcedrop
 [`canon_resource_rep`]: CanonicalABI.md#canon-resourcerep
-[`canon_gc_resource_new`]: CanonicalABI.md#-canon-gcresourcenewdroprep
-[`canon_gc_waitable_set_new`]: CanonicalABI.md#-canon-gcwaitable-setwaitablesubtask
-[`canon_gc_handle_ref_index`]: CanonicalABI.md#-canon-gchandle-refindexnewget
 [`canon_error_context_new`]: CanonicalABI.md#-canon-error-contextnew
 [`canon_error_context_debug_message`]: CanonicalABI.md#-canon-error-contextdebug-message
 [`canon_error_context_drop`]: CanonicalABI.md#-canon-error-contextdrop
-[`canon_gc_error_context_drop`]: CanonicalABI.md#-canon-gcerror-contextdrop
 [`canon_array_new_array`]: CanonicalABI.md#-canon-arraynew-arraymemorytable
 [`canon_thread_index`]: CanonicalABI.md#-canon-threadindex
 [`canon_thread_new_indirect`]: CanonicalABI.md#-canon-threadnew-indirect
