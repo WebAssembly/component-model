@@ -67,6 +67,7 @@ into the `handles` or `threads` fields of `ComponentInstance`.
 class ComponentInstance:
   store: Store
   handles: Table[ResourceHandle | Waitable | WaitableSet | ErrorContext]
+  resource_type_instances: dict[ResourceType, ResourceTypeInstance]
   threads: Table[Thread]
   may_leave: bool
   backpressure: int
@@ -76,6 +77,7 @@ class ComponentInstance:
   def __init__(self, store):
     self.store = store
     self.handles = Table()
+    self.resource_type_instances = dict()
     self.threads = Table()
     self.may_leave = True
     self.backpressure = 0
@@ -1113,9 +1115,9 @@ class ResourceHandle:
     self.borrow_scope = borrow_scope
     self.num_lends = 0
 ```
-The `rt` and `rep_val` fields of `ResourceHandle` store the resource type and
-representation value of the resource (originally passed to the `resource.new`
-call that created the resource).
+The `rep_val` field of `ResourceHandle` stores the representation value of the
+resource (originally passed to the `resource.new` call that created the
+resource).
 
 The `own` field indicates whether this element was created from an `own` type
 (or, if false, a `borrow` type).
@@ -1129,26 +1131,58 @@ live handles that were lent from this handle (by calls to `borrow`-taking
 functions). This count is maintained by the `Subtask` bookkeeping functions
 (below) and is ensured to be zero when an `own` handle is dropped.
 
-The `ResourceType` class represents a runtime instance of a resource type that
-has been created either by the host or a component instance (where multiple
-component instances of the same static component create multiple `ResourceType`
-instances). `ResourceType` Python object identity is used by trapping guards on
-the `rt` field of `ResourceHandle` (above) and thus resource type equality is
-*not* defined structurally (on the contents of `ResourceType`).
+The `ResourceType` object stored in the `rt` field of `ResourceHandle`
+represents a static resource type where Python object identity is assumed to
+faithfully represent type equality. `ResourceType` objects are also used to
+represent the `$rt` in `(own $rt)` and `(borrow $rt)` handle types so that
+Python object identity checks (via `is`) can be used to perform static
+type-equality checks at runtime. Resource types can either be imported or
+defined locally. When imported, `ResourceType` is fully abstract and has no
+fields. When defined locally, the resource type is a
+`LocallyDefinedResourceType`, which additionally stores the static `rep` type
+passed to the local `(type (resource (rep $rep)))` definition.
 ```python
 class ResourceType(Type):
-  impl_inst: ComponentInstance
-  rep: Literal['i32', 'i64']
-  dtor: Optional[Callable]
+  pass
 
-  def __init__(self, impl_inst, rep, dtor = None):
-    self.impl_inst = impl_inst
-    self.rep = rep
-    self.dtor = dtor
+class LocallyDefinedResourceType(ResourceType):
+  rep: Literal['i32', 'i64']
 ```
-The `rep` field stores the core value type given by the `(rep ...)` immediate
-of the `resource` type definition. The `impl_inst` field stores the component
-instance that generated this resource type.
+
+The `ResourceTypeInstance` class represents the instances of resource types that
+are generated each time a component containing a local `resource` type
+definition is instantiated. A `ResourceTypeInstance` points to the component
+instance it was generated on behalf of via `impl_inst` and contains the runtime
+[`funcinst`] closure of the `dtor` immediate.
+```python
+class ResourceTypeInstance:
+  impl_inst: ComponentInstance
+  dtor_inst: Optional[Callable]
+
+  def __init__(self, impl_inst, dtor_inst = None):
+    self.impl_inst = impl_inst
+    self.dtor_inst = dtor_inst
+```
+
+As defined above, each `ComponentInstance` has a `resource_type_instances`
+dictionary that maps from `ResourceType` to `ResourceTypeInstance`. This mapping
+is populated with fresh `ResourceTypeInstance` objects for each locally-defined
+`resource` type in the component, whose `impl_inst` all point back to the
+containing `ComponentInstance`, as asserted here:
+```python
+def locally_defined(inst, rt):
+  if isinstance(rt, LocallyDefinedResourceType):
+    assert(inst is inst.resource_type_instances[rt].impl_inst)
+    return True
+  else:
+    return False
+```
+
+Additionally, `resource_type_instances` contains the `ResourceTypeInstance`
+objects that were supplied for `resource` type imports or aliased from
+`resource` type exports. Thus, there is an entry for every `ResourceType` that
+a component instance can refer to, which `resource.drop` uses to call the
+correct `dtor_inst` closure.
 
 
 ### Waitable State
@@ -2019,7 +2053,7 @@ def alignment_borrow(cx, borrowt):
     return 4
 
 def pass_rep_not_handle(cx, borrowt):
-  return cx.inst is borrowt.rt.impl_inst and cx.direction == 'lower'
+  return locally_defined(cx.inst, borrowt.rt) and cx.direction == 'lower'
 ```
 
 
@@ -2367,9 +2401,9 @@ def unpack_flags_from_int(i, labels):
 
 `own` handles are lifted by removing the handle from the current component
 instance's `handles` table so that ownership is *transferred* to the lowering
-component.  The lifting operation fails if unique ownership of the handle isn't
-possible, for example if the index was actually a `borrow` or if the `own`
-handle is currently being lent out as borrows.
+component. The lifting operation fails if the handle has the wrong type or if
+unique ownership of the handle isn't possible because the handle is a `borrow`
+or is an `own` handle that is currently being lent out to `borrow` handles.
 ```python
 def lift_own(cx, i, ownt):
   h = cx.inst.handles.remove(i)
@@ -3779,6 +3813,7 @@ instance's `handles` table:
 ```python
 def canon_resource_new(rt, rep_val):
   inst = current_instance()
+  assert(locally_defined(inst, rt))
   trap_if(not inst.may_leave)
   h = ResourceHandle(rt, rep_val, own = True)
   i = inst.handles.add(h)
@@ -3811,11 +3846,12 @@ def canon_resource_drop(rt, i):
     assert(h.borrow_scope is None)
     opts = CanonicalOptions(async_ = False)
     ft = FuncType([], [], async_ = False)
-    if rt.dtor is not None:
-      dtor = lambda _: rt.dtor([h.rep_val])
+    rt_inst = inst.resource_type_instances[rt]
+    if rt_inst.dtor_inst is not None:
+      dtor = lambda _: rt_inst.dtor_inst([h.rep_val])
     else:
       dtor = lambda _: []
-    callee = inst.store.lift(dtor, ft, opts, rt.impl_inst)
+    callee = inst.store.lift(dtor, ft, opts, rt_inst.impl_inst)
     caller = inst.store.lower(callee, ft, opts, inst)
     caller([])
   else:
@@ -3848,6 +3884,7 @@ table:
 ```python
 def canon_resource_rep(rt, i):
   inst = current_instance()
+  assert(locally_defined(inst, rt))
   h = inst.handles.get(i)
   trap_if(not isinstance(h, ResourceHandle))
   trap_if(h.rt is not rt)

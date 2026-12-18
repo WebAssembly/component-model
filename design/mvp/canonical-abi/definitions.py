@@ -194,6 +194,7 @@ def trap_if(cond):
 class ComponentInstance:
   store: Store
   handles: Table[ResourceHandle | Waitable | WaitableSet | ErrorContext]
+  resource_type_instances: dict[ResourceType, ResourceTypeInstance]
   threads: Table[Thread]
   may_leave: bool
   backpressure: int
@@ -203,6 +204,7 @@ class ComponentInstance:
   def __init__(self, store):
     self.store = store
     self.handles = Table()
+    self.resource_type_instances = dict()
     self.threads = Table()
     self.may_leave = True
     self.backpressure = 0
@@ -696,14 +698,25 @@ class ResourceHandle:
     self.num_lends = 0
 
 class ResourceType(Type):
-  impl_inst: ComponentInstance
-  rep: Literal['i32', 'i64']
-  dtor: Optional[Callable]
+  pass
 
-  def __init__(self, impl_inst, rep, dtor = None):
+class LocallyDefinedResourceType(ResourceType):
+  rep: Literal['i32', 'i64']
+
+class ResourceTypeInstance:
+  impl_inst: ComponentInstance
+  dtor_inst: Optional[Callable]
+
+  def __init__(self, impl_inst, dtor_inst = None):
     self.impl_inst = impl_inst
-    self.rep = rep
-    self.dtor = dtor
+    self.dtor_inst = dtor_inst
+
+def locally_defined(inst, rt):
+  if isinstance(rt, LocallyDefinedResourceType):
+    assert(inst is inst.resource_type_instances[rt].impl_inst)
+    return True
+  else:
+    return False
 
 ### Waitable State
 
@@ -1205,7 +1218,7 @@ def alignment_borrow(cx, borrowt):
     return 4
 
 def pass_rep_not_handle(cx, borrowt):
-  return cx.inst is borrowt.rt.impl_inst and cx.direction == 'lower'
+  return locally_defined(cx.inst, borrowt.rt) and cx.direction == 'lower'
 
 ## Element Size
 
@@ -2259,6 +2272,7 @@ def canon_lower(callee, ft, opts, flat_args: list[CoreValType]) -> list[CoreValT
 
 def canon_resource_new(rt, rep_val):
   inst = current_instance()
+  assert(locally_defined(inst, rt))
   trap_if(not inst.may_leave)
   h = ResourceHandle(rt, rep_val, own = True)
   i = inst.handles.add(h)
@@ -2277,11 +2291,12 @@ def canon_resource_drop(rt, i):
     assert(h.borrow_scope is None)
     opts = CanonicalOptions(async_ = False)
     ft = FuncType([], [], async_ = False)
-    if rt.dtor is not None:
-      dtor = lambda _: rt.dtor([h.rep_val])
+    rt_inst = inst.resource_type_instances[rt]
+    if rt_inst.dtor_inst is not None:
+      dtor = lambda _: rt_inst.dtor_inst([h.rep_val])
     else:
       dtor = lambda _: []
-    callee = inst.store.lift(dtor, ft, opts, rt.impl_inst)
+    callee = inst.store.lift(dtor, ft, opts, rt_inst.impl_inst)
     caller = inst.store.lower(callee, ft, opts, inst)
     caller([])
   else:
@@ -2292,6 +2307,7 @@ def canon_resource_drop(rt, i):
 
 def canon_resource_rep(rt, i):
   inst = current_instance()
+  assert(locally_defined(inst, rt))
   h = inst.handles.get(i)
   trap_if(not isinstance(h, ResourceHandle))
   trap_if(h.rt is not rt)
