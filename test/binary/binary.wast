@@ -338,9 +338,9 @@
     "\00asm" "\0d\00\01\00"                   ;; preamble
     "\05\04"                                  ;; instance section (4 bytes)
     "\01"                                     ;; 1 instance
-    "\02\00\00"                               ;; 0x02 is not an instanceexpr
+    "\03\00\00"                               ;; 0x03 is not an instanceexpr
   )
-  "invalid leading byte (0x2) for instance"
+  "invalid leading byte (0x3) for instance"
 )
 
 ;; alias section (id 6)
@@ -607,9 +607,9 @@
     "\00asm" "\0d\00\01\00"                   ;; preamble
     "\07\02"                                  ;; type section (2 bytes)
     "\01"                                     ;; 1 type
-    "\44"                                     ;; 0x44 is unallocated
+    "\46"                                     ;; 0x46 is unallocated
   )
-  "invalid leading byte (0x44) for component defined type"
+  "invalid leading byte (0x46) for component defined type"
 )
 (assert_malformed
   (component binary
@@ -1123,9 +1123,9 @@
     "\00asm" "\0d\00\01\00"                   ;; preamble
     "\08\02"                                  ;; canon section (2 bytes)
     "\01"                                     ;; 1 canon
-    "\07"                                     ;; 0x07 is unallocated
+    "\08"                                     ;; 0x08 is unallocated
   )
-  "invalid leading byte (0x7) for canonical function"
+  "invalid leading byte (0x8) for canonical function"
 )
 (assert_malformed
   (component binary

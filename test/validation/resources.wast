@@ -646,7 +646,7 @@
     (with "in5" (type $c4 "out"))
     (with "in6" (type $c5 "out")))))
 
-;; kind and arity checks at type imports
+;; kind checks at type imports
 
 (assert_invalid
   (component
@@ -664,13 +664,6 @@
     (type $x (resource (rep i32)))
     (instance (instantiate $c (with "x" (type $x)))))
   "expected defined type, found resource")
-
-(assert_invalid
-  (component
-    (component $c
-      (import "x" (type (sub resource))))
-    (instance (instantiate $c)))
-  "missing import named `x`")
 
 ;; `own` and `borrow` require a resource type
 
