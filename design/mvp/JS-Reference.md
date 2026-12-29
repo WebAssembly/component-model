@@ -995,6 +995,10 @@ To `create a component function for a JS function` given |componentFuncType|, |c
             1. Return « ».
         1. Let |okValue| be `ToComponentValue`(|completion|.[[Value]], |okType|).
         1. If that throws:
+            1. If |throwing| is **true** and |callable| has a [[ReturnErrorOnConversionFailure]] internal slot:
+                1. Assert: Execution has not entered the component (therefore no lockdown is necessary).
+                1. Assert: |errorType| is **empty**.
+                1. Return « `result.error` ».
             1. Trap.
         1. If |throwing| is **true**:
             1. Return « `result.ok(|okValue|)` ».
@@ -1119,13 +1123,16 @@ The `cast` instance is special and will dynamically synthesize exports to satisf
 
 ```
 (instance
-    ;; omitted: alias $any as `any` from `wasm:js/any`
+    ;; omitted: alias $any as `any` from `wasm:js/values`
     ;; omitted: alias other defined or imported types $t1 ... $tN
     (export "bool-to-any" (func (param "x" bool) (result (own $any))))
     (export "any-to-bool" (func (param "x" (own $any)) (result bool)))
     (export "my-type-as-any" (func (param "v" $t1) (result (own $any))))
-    (export "any-as-my-type" (func (param "a" (borrow $any)) (result $t1))
+    (export "any-as-my-type" (func (param "a" (borrow $any)) (result $t1)))
     (export "name-does-not-matter" (func (param "at-all" (borrow $any)) (result (own $any))))
+
+    ;; fallible, where $r is a resource type imported from the host
+    (export "any-as-some-resource" (func (param "a" (borrow $any)) (result (result (own $r)))))
 )
 ```
 
@@ -1136,13 +1143,18 @@ The `cast` instance is special and will dynamically synthesize exports to satisf
     myTypeAsAny: x => x,
     anyAsMyType: x => x,
     nameDoesNotMatter: x => x,
+    anyAsSomeResource: x => x,
 }
 ```
 
-To `create an identity function`:
+Generally, casts will trap if the cast fails. This is because the general case of `ToComponentValue` is fallible in ways that may cause the component to enter lockdown, a state which exists to help implementations avoid intermediate copies. However, some casts are known to never enter the guest in a way that would require lockdown, particularly casts to resource types (which must explicitly perform a brand check). Such casts can be made fallible by returning `(result T)` instead of trapping.
+
+Currently, the only casts that are allowed to be fallible are casts to resource types. `typeof` can be used to avoid traps for primitive types.
+
+To `create a cast function`:
 1. Let |identity| be a new Abstract Closure with parameters (|x|) that captures nothing and performs the following steps when called:
     1. Return |x|.
-1. Return `CreateBuiltinFunction`(|identity|, 1, "", «», the current realm, **null**).
+1. Return `CreateBuiltinFunction`(|identity|, 1, "", «[[ReturnErrorOnConversionFailure]]», the current realm, **null**).
 
 To `resolve a js cast builtin` given |importDecl| and |hostResourceTypes|:
 1. If |importDecl|.Sort is not **instance**:
@@ -1156,10 +1168,14 @@ To `resolve a js cast builtin` given |importDecl| and |hostResourceTypes|:
     1. Let |result| be |export|.FuncType.Result.
     1. If |params|.length is not 1, or |result| is absent:
         1. Throw a `WebAssembly.LinkError`.
-    1. If |params|[0] is `(own R)` or `(borrow R)`, or |result| is `(own R)`, where `is js any`(`R`, |hostResourceTypes|):
-        1. Let |func| be `create an identity function`.
-    1. Else:
+    1. Let |fromAny| be **true** if |params|[0] is `(own A)` or `(borrow A)` for some `A` where `is js any`(`A`, |hostResourceTypes|), and **false** otherwise.
+    1. Let |toAny| be **true** if |result| is `(own A)` for some `A` where `is js any`(`A`, |hostResourceTypes|), and **false** otherwise.
+    1. If |fromAny| and |toAny| are both **false**:
         1. Throw a `WebAssembly.LinkError`.
+    1. If |result| is a `result`:
+        1. If |result| is not `(result (own R))` for some resource type `R`:
+            1. Throw a `WebAssembly.LinkError`.
+    1. Let |func| be `create a cast function`.
     1. Perform ! `CreateDataPropertyOrThrow`(|obj|, `JSName`(|export|), |func|).
 1. Return |obj|.
 
