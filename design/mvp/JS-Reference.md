@@ -910,7 +910,7 @@ To `read the instance import` given |instanceType|, |importValue| and |hostResou
 To `read the type import` given |importDecl|, |importValue|, and |hostResourceTypes|:
 1. Let |abstractTypeKey| be the *abstract type key* of |importDecl|.
 1. Assert: |hostResourceTypes|[|abstractTypeKey|] does not exist. (`read a scope of imports` handles transparent imports)
-1. If `IsCallable`(|importValue|) is **false**:
+1. If `Type`(|importValue|) is not Object:
     1. Throw a `WebAssembly.LinkError`.
 1. If |importValue| has a [[ConstructorFunc]] internal slot:
     1. Assert: |importValue| is a [guest resource class](#guest-resource-classes).
@@ -1015,11 +1015,12 @@ The component JS-API can provide builtins to imports just as the core JS-API doe
 
 Builtin imports are opt-in via the `builtins` field of `WebAssemblyCompileOptions` when used in the JS-API. [ESM-integration](#webassembly-esm-integration) enables all builtins by default.
 
-This spec defines one builtin specifier:
+This spec defines two builtin specifiers:
 
 | Builtin | Specifiers | Resolves to |
 |---|---|---|
 | `js/global` | `wasm:js/global`, `wasm:js/global/*` | [the global object](#the-global-object) |
+| `js/any` | `wasm:js/any` | [the any interface](#the-any-interface) |
 
 To `resolve a builtin specifier` given a String |specifier| and a set of Strings |enabledBuiltins|:
 1. If |specifier| does not start with "wasm:":
@@ -1029,6 +1030,8 @@ To `resolve a builtin specifier` given a String |specifier| and a set of Strings
     1. If |enabledBuiltins| does not contain "js/global":
         1. Return **empty**.
     1. Return ? `resolve a js global builtin` with |name|.
+1. If |name| is "js/any" and |enabledBuiltins| contains "js/any":
+    1. Return ? `resolve a js any builtin`.
 1. Return **empty**.
 
 #### The global object
@@ -1050,6 +1053,32 @@ To `resolve a js global builtin` with String |name|:
 
 TODO: Handle whitespace?
 TODO: Within the wasm scheme we're parsing this similar to a general URL, but no using the [canonical algorithm](https://url.spec.whatwg.org/). We don't need the general algorithm and it's a nice dependency to avoid. But are there future compatibility or extensibility reasons we should use it?
+
+#### The `any` interface
+
+Sometimes component code needs to hold an opaque reference to an arbitrary JS value, analogous to core WASM's `externref`. This can be naturally represented with a host resource type whose `rep` is any JS value.
+
+The `wasm:js/any` builtin provides a standard convention for this pattern. When the builtin is enabled, a component can import an instance named `wasm:js/any`, which will basically be satisfied by the following:
+
+```js
+{
+    "Any": { __proto__: null, [Symbol.hasInstance]() { return true; } },
+}
+```
+
+That is, the `wasm:js/any` interface has a single export named "any" which is a host resource type, represented by a JS object with a trivial `hasInstance`. The trivial `hasInstance` causes every JS value to pass the [brand check](#brand-checks) and to therefore be accepted as the resource's rep.
+
+To `create a js any type`:
+1. Let |hasInstance| be `CreateBuiltinFunction`(a closure that returns **true**, 0, `%Symbol.hasInstance%`, «»).
+1. Let |any| be `OrdinaryObjectCreate`(**null**).
+1. Perform ! `DefinePropertyOrThrow`(|any|, `%Symbol.hasInstance%`, PropertyDescriptor { [[Value]]: |hasInstance|, [[Writable]]: **false**, [[Enumerable]]: **false**, [[Configurable]]: **false** }).
+1. Return |any|.
+
+To `resolve a js any builtin`:
+1. Let |result| be `OrdinaryObjectCreate`(**null**).
+1. Let |any| be the result of performing ! `create a js any type`.
+1. Perform ! `CreateDataPropertyOrThrow`(|result|, "Any", |any|).
+1. Return |result|.
 
 ### Create the exports object
 
