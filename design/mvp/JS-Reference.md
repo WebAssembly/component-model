@@ -866,6 +866,10 @@ To `read a scope of imports` given a list of import declarations |importDecls|, 
                     1. Let |importValue| be ? `find an accessor` given |lookupTarget|, |name| and the `accessor` capture.
                 1. Else:
                     1. Let |importValue| be ? `Get`(|lookupTarget|, |name|).
+
+                1. If `IsCallable`(|importValue|) is **false**:
+                    1. Let |accessor| be the `accessor` capture, or **empty** if nothing was captured.
+                    1. Set |importValue| to `create a late-bound member function` given |name|, |accessor|, and |importDecl|.FuncType.Params.length.
         1. Else:
             1. If `Type`(|importsObject|) is not Object:
                 1. Throw a `TypeError`.
@@ -946,7 +950,27 @@ To `find an accessor` given an object |target|, a property key |key| and |kind|,
     1. Set |object| to ? |object|.[[GetPrototypeOf]]().
 1. Return **undefined**.
 
-The walk stops at the first own property it finds, as an ordinary property access does. A data property that shadows an accessor further up the chain therefore resolves to **undefined** and becomes a `LinkError`.
+The walk stops at the first own property it finds, as an ordinary property access does. A data property that shadows an accessor further up the chain therefore resolves to **undefined**.
+
+To `create a late-bound member function` given |key|, |accessor|, and |length|:
+1. Let |steps| be a new Abstract Closure that, given a **this** value |self| and arguments |args|, performs:
+    1. Let |object| be ? `ToObject`(|self|).
+    1. If ? `HasProperty`(|object|, |key|) is **false**:
+        1. Trap.
+    1. If |accessor| is "get":
+        1. Return ? `Get`(|object|, |key|).
+    1. Else if |accessor| is "set":
+        1. Perform ? `Set`(|object|, |key|, |args|[0], **true**).
+        1. Return **undefined**.
+    1. Else:
+        1. Assert: |accessor| is **empty**.
+        1. Let |method| be ? `Get`(|object|, |key|).
+        1. If `IsCallable`(|method|) is **false**:
+            1. Trap.
+        1. Return ? `Call`(|method|, |self|, |args).
+1. Return `CreateBuiltinFunction`(|steps|, |length|, "", «», the current realm, **null**).
+
+This operation provides a fallback for cases where methods (including accessors) are not defined as functions on the object's prototype. This can happen if, for example, a property is a plain data property instead of an accessor, or if a method happens to be defined as an own property (as is the case for e.g. `window.fetch`). In this case, the property is looked up at call time instead of link time. Because this operation can trap, it can only be run in the context of a component function call.
 
 To `read the function import` given |componentFuncType|, |importValue|, |importName| and |hostResourceTypes|:
 1. Let |isConstructor| be **true** if |importName| matches *Constructor*, and **false** otherwise.
@@ -1255,7 +1279,6 @@ A component's exports become the bindings of its module namespace object. There 
 1. How to support class inheritance and casting?
 1. Do we support a reference equality protocol? `ToJSValue` creates a fresh resource object per lift, so two `borrow`s of one component-defined resource are two JS objects that do not compare equal. Reps are opaque and reusable after a drop, so an identity map would need careful invalidation.
 1. Do we let a JS constructor supply its own brand check?
-1. Should a `[get]`/`[set]` import fall back to a `Get`/`Set` on the target when the property is not an accessor? That would let data properties, `Proxy` traps and module namespace bindings satisfy a property import.
 1. How does a component feature test an import?
 1. How does a component pass one of its own functions to a JS callback, e.g. `add-event-listener`?
 1. Async function types, top-level await, and async start functions.

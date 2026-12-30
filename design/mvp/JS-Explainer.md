@@ -273,7 +273,7 @@ Any imported function whose name is tagged `[constructor]`, `[method]`, or `[sta
 | name | import lookup |
 |---|---|
 | `[constructor]R` | `R` |
-| `[method]R.M` | `R.prototype.M` |
+| `[method]R.M` | `R.prototype.M`, falling back to `R.M` |
 | `[static]R.S` | `R.S` |
 
 The above allows most JS classes to be imported as a resource by just passing the constructor function:
