@@ -457,9 +457,9 @@
       (variant.const "b" (u8.const 255))))
   (str.const "718446744073709551615255"))
 
-;; map<K,V> values cannot be written directly in WAST (there is no map.const
-;; yet), so each map-taking function in $C is called through a forwarding
-;; component $D whose exports take the despecialized list<tuple<K,V>> instead.
+;; To test passing map<K,V> values between components, each map-taking function
+;; in $C is called through a forwarding component $D whose exports take the
+;; despecialized list<tuple<K,V>> instead.
 (component
   (component $C
     (core module $CM
