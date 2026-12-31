@@ -844,7 +844,7 @@ To `read a scope of imports` given a list of import declarations |importDecls|, 
             1. Append |hostResourceTypes|[|abstractTypeKey|].[[ComponentResourceType]] to |definitions|.
             1. Continue.
     1. Let |name| be `JSName`(|importDecl|).
-    1. Let |builtin| be ? `resolve a builtin specifier` given |name| and |enabledBuiltins|.
+    1. Let |builtin| be ? `resolve a builtin specifier` given |name|, |enabledBuiltins|, |importDecl|, and |hostResourceTypes|.
     1. If |builtin| is not **empty**:
         1. Let |importValue| be |builtin|.
     1. Else:
@@ -910,7 +910,7 @@ To `read the instance import` given |instanceType|, |importValue| and |hostResou
 To `read the type import` given |importDecl|, |importValue|, and |hostResourceTypes|:
 1. Let |abstractTypeKey| be the *abstract type key* of |importDecl|.
 1. Assert: |hostResourceTypes|[|abstractTypeKey|] does not exist. (`read a scope of imports` handles transparent imports)
-1. If `IsCallable`(|importValue|) is **false**:
+1. If `Type`(|importValue|) is not Object:
     1. Throw a `WebAssembly.LinkError`.
 1. If |importValue| has a [[ConstructorFunc]] internal slot:
     1. Assert: |importValue| is a [guest resource class](#guest-resource-classes).
@@ -995,6 +995,10 @@ To `create a component function for a JS function` given |componentFuncType|, |c
             1. Return « ».
         1. Let |okValue| be `ToComponentValue`(|completion|.[[Value]], |okType|).
         1. If that throws:
+            1. If |throwing| is **true** and |callable| has a [[ReturnErrorOnConversionFailure]] internal slot:
+                1. Assert: Execution has not entered the component (therefore no lockdown is necessary).
+                1. Assert: |errorType| is **empty**.
+                1. Return « `result.error` ».
             1. Trap.
         1. If |throwing| is **true**:
             1. Return « `result.ok(|okValue|)` ».
@@ -1015,13 +1019,15 @@ The component JS-API can provide builtins to imports just as the core JS-API doe
 
 Builtin imports are opt-in via the `builtins` field of `WebAssemblyCompileOptions` when used in the JS-API. [ESM-integration](#webassembly-esm-integration) enables all builtins by default.
 
-This spec defines one builtin specifier:
+This spec defines three builtin specifiers:
 
 | Builtin | Specifiers | Resolves to |
 |---|---|---|
 | `js/global` | `wasm:js/global`, `wasm:js/global/*` | [the global object](#the-global-object) |
+| `js/values` | `wasm:js/values` | [the `values` instance](#the-values-instance) |
+| `js/cast` | `wasm:js/cast` | [the `cast` instance](#the-cast-instance) |
 
-To `resolve a builtin specifier` given a String |specifier| and a set of Strings |enabledBuiltins|:
+To `resolve a builtin specifier` given a String |specifier|, a set of Strings |enabledBuiltins|, an import declaration |importDecl|, and |hostResourceTypes|:
 1. If |specifier| does not start with "wasm:":
     1. Return **empty**.
 1. Let |name| be the portion of |specifier| after "wasm:".
@@ -1029,6 +1035,10 @@ To `resolve a builtin specifier` given a String |specifier| and a set of Strings
     1. If |enabledBuiltins| does not contain "js/global":
         1. Return **empty**.
     1. Return ? `resolve a js global builtin` with |name|.
+1. If |name| is "js/values" and |enabledBuiltins| contains "js/values":
+    1. Return ? `resolve a js values builtin`.
+1. If |name| is "js/cast" and |enabledBuiltins| contains "js/cast":
+    1. Return ? `resolve a js cast builtin` given |importDecl| and |hostResourceTypes|.
 1. Return **empty**.
 
 #### The global object
@@ -1050,6 +1060,124 @@ To `resolve a js global builtin` with String |name|:
 
 TODO: Handle whitespace?
 TODO: Within the wasm scheme we're parsing this similar to a general URL, but no using the [canonical algorithm](https://url.spec.whatwg.org/). We don't need the general algorithm and it's a nice dependency to avoid. But are there future compatibility or extensibility reasons we should use it?
+
+#### The `values` instance
+
+Sometimes component code needs to work with arbitrary JS values, analogous to core WASM's `externref`. This can be naturally represented with a host resource type whose `rep` is any JS value.
+
+The `wasm:js/values` builtin provides a standard convention for this pattern, plus basic capabilities for working with JS values. When the builtin is enabled, a component can import an instance named `wasm:js/values`, which has the following shape and corresponding JS implementation:
+
+```
+(instance
+    (export "any" (type $any (sub resource)))
+    (export "typeof" (func (param "x" (borrow $any)) (result string)))
+    (export "undefined" (func (result (own $any))))
+    (export "null" (func (result (own $any))))
+)
+```
+
+```js
+{
+    __proto__: null,
+    "Any": { __proto__: null, [Symbol.hasInstance]() { return true; } },
+    "typeof": x => typeof x,
+    "undefined": () => undefined,
+    "null": () => null,
+}
+```
+
+The trivial `hasInstance` implementation for the `any` type causes every JS value to pass the [brand check](#brand-checks) and to therefore be accepted as the resource's rep. The rest of the functions work with `any` to provide the most primitive capabilities for components to interact with JS values. (Note that `Object.is` can be imported from `wasm:js/global` for equality purposes.)
+
+Conversions to and from `any` are facilitated by the [`cast` instance](#the-cast-instance), which is separate so that host-defined types from other instances (e.g. `wasm:js/global`) can also be cast to and from `any`.
+
+To `create a js any type`:
+1. Let |hasInstance| be `CreateBuiltinFunction`(a closure that returns **true**, 0, `%Symbol.hasInstance%`, «»).
+1. Let |any| be `OrdinaryObjectCreate`(**null**, «[[IsJSAnyType]]»).
+1. Perform ! `DefinePropertyOrThrow`(|any|, `%Symbol.hasInstance%`, PropertyDescriptor { [[Value]]: |hasInstance|, [[Writable]]: **false**, [[Enumerable]]: **false**, [[Configurable]]: **false** }).
+1. Return |any|.
+
+To check `is js any` given |componentType| and |hostResourceTypes|:
+1. Let |abstractTypeKey| be the *abstract type key* of |componentType|.
+1. If |hostResourceTypes|[|abstractTypeKey|] exists:
+    1. Let |constructor| be |hostResourceTypes|[|abstractTypeKey|].[[ConstructorObject]].
+    1. Return whether |constructor| has an internal slot [[IsJSAnyType]].
+1. Return **false**.
+
+To `resolve a js values builtin`:
+1. Let |result| be `OrdinaryObjectCreate`(**null**).
+1. Let |any| be the result of performing ! `create a js any type`.
+1. Let |typeof| be `CreateBuiltinFunction`(a closure that returns the `typeof` its argument, 1, "typeof", «», the current realm, **null**).
+1. Let |undefined| be `CreateBuiltinFunction`(a closure that returns **undefined**, 0, "undefined", «», the current realm, **null**).
+1. Let |null| be `CreateBuiltinFunction`(a closure that returns **null**, 0, "null", «», the current realm, **null**).
+1. Perform ! `CreateDataPropertyOrThrow`(|result|, "Any", |any|).
+1. Perform ! `CreateDataPropertyOrThrow`(|result|, "typeof", |typeof|).
+1. Perform ! `CreateDataPropertyOrThrow`(|result|, "undefined", |undefined|).
+1. Perform ! `CreateDataPropertyOrThrow`(|result|, "null", |null|).
+1. Return |result|.
+
+#### The `cast` instance
+
+To actually use the `any` type described above, components must be able to cast values to and from `any`. This is facilitated by a built-in instance named `wasm:js/cast` that provides functions for converting to and from `any`.
+
+The `cast` instance is special and will dynamically synthesize exports to satisfy the requested imports, as long as they have appropriate signatures. Valid cast functions must have a single parameter of type `(own any)` or `(borrow any)`, or a result of type `(own any)`. Each function essentially just runs `ToJSValue` and `ToComponentValue` on its parameter, round-tripping the value through JS.
+
+```
+(instance
+    ;; omitted: alias $any as `any` from `wasm:js/values`
+    ;; omitted: alias other defined or imported types $t1 ... $tN
+    (export "bool-to-any" (func (param "x" bool) (result (own $any))))
+    (export "any-to-bool" (func (param "x" (own $any)) (result bool)))
+    (export "my-type-as-any" (func (param "v" $t1) (result (own $any))))
+    (export "any-as-my-type" (func (param "a" (borrow $any)) (result $t1)))
+    (export "name-does-not-matter" (func (param "at-all" (borrow $any)) (result (own $any))))
+
+    ;; fallible, where $r is a resource type imported from the host
+    (export "any-as-some-resource" (func (param "a" (borrow $any)) (result (result (own $r)))))
+)
+```
+
+```js
+{
+    boolToAny: x => x,
+    anyToBool: x => x,
+    myTypeAsAny: x => x,
+    anyAsMyType: x => x,
+    nameDoesNotMatter: x => x,
+    anyAsSomeResource: x => x,
+}
+```
+
+Generally, casts will trap if the cast fails. This is because the general case of `ToComponentValue` is fallible in ways that may cause the component to enter lockdown, a state which exists to help implementations avoid intermediate copies. However, some casts are known to never enter the guest in a way that would require lockdown, particularly casts to resource types (which must explicitly perform a brand check). Such casts can be made fallible by returning `(result T)` instead of trapping.
+
+Currently, the only casts that are allowed to be fallible are casts to resource types. `typeof` can be used to avoid traps for primitive types.
+
+To `create a cast function`:
+1. Let |identity| be a new Abstract Closure with parameters (|x|) that captures nothing and performs the following steps when called:
+    1. Return |x|.
+1. Return `CreateBuiltinFunction`(|identity|, 1, "", «[[ReturnErrorOnConversionFailure]]», the current realm, **null**).
+
+To `resolve a js cast builtin` given |importDecl| and |hostResourceTypes|:
+1. If |importDecl|.Sort is not **instance**:
+    1. Throw a `WebAssembly.LinkError`.
+1. Let |obj| be `OrdinaryObjectCreate`(**null**).
+1. For each |export| of |importDecl|.InstanceType.Exports:
+    1. If |export|.Sort is **type**, continue.
+    1. If |export|.Sort is not **func**, or |export|.Name does not match *Plain*:
+        1. Throw a `WebAssembly.LinkError`.
+    1. Let |params| be |export|.FuncType.Params.
+    1. Let |result| be |export|.FuncType.Result.
+    1. If |params|.length is not 1, or |result| is absent:
+        1. Throw a `WebAssembly.LinkError`.
+    1. Let |fromAny| be **true** if |params|[0] is `(own A)` or `(borrow A)` for some `A` where `is js any`(`A`, |hostResourceTypes|), and **false** otherwise.
+    1. Let |toAny| be **true** if |result| is `(own A)` for some `A` where `is js any`(`A`, |hostResourceTypes|), and **false** otherwise.
+    1. If |fromAny| and |toAny| are both **false**:
+        1. Throw a `WebAssembly.LinkError`.
+    1. If |result| is a `result`:
+        1. If |result| is not `(result (own R))` for some resource type `R`:
+            1. Throw a `WebAssembly.LinkError`.
+    1. Let |func| be `create a cast function`.
+    1. Perform ! `CreateDataPropertyOrThrow`(|obj|, `JSName`(|export|), |func|).
+1. Return |obj|.
 
 ### Create the exports object
 
